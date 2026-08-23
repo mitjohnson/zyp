@@ -40,6 +40,9 @@ func (f *fakeContainerLister) ContainerExecInspect(_ context.Context, _ string) 
 	return container.ExecInspect{}, errors.New("not implemented")
 }
 
+//nolint:gosec // test
+const testPgURI = "postgresql://user:pass@localhost:5432/db"
+
 func TestDockerProvider(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -74,18 +77,16 @@ func TestDockerProvider(t *testing.T) {
 			name: "prefixed container name",
 			containers: []container.Summary{
 				{
-					Names: []string{"/my-container"},
-					ID:    "1234567890",
-					//nolint:gosec // test
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
+					Names:  []string{"/my-container"},
+					ID:     "1234567890",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
 				},
 			},
 			wantTargets: []target.Target{
 				{
-					Name: "my-container",
-					Kind: target.KindPostgres,
-					//nolint:gosec // test
-					Source: "postgresql://user:pass@localhost:5432/db",
+					Name:   "my-container",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
 					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 			},
@@ -95,18 +96,16 @@ func TestDockerProvider(t *testing.T) {
 			name: "non-prefixed container name",
 			containers: []container.Summary{
 				{
-					Names: []string{"my-container"},
-					ID:    "1234567890",
-					//nolint:gosec // test
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
+					Names:  []string{"my-container"},
+					ID:     "1234567890",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
 				},
 			},
 			wantTargets: []target.Target{
 				{
-					Name: "my-container",
-					Kind: target.KindPostgres,
-					//nolint:gosec // test
-					Source: "postgresql://user:pass@localhost:5432/db",
+					Name:   "my-container",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
 					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 			},
@@ -126,18 +125,16 @@ func TestDockerProvider(t *testing.T) {
 					Labels: map[string]string{"zyp.enable": "true"},
 				},
 				{
-					Names: []string{"/my-container-3"},
-					ID:    "1122334455",
-					//nolint:gosec // test
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
+					Names:  []string{"/my-container-3"},
+					ID:     "1122334455",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
 				},
 			},
 			wantTargets: []target.Target{
 				{
-					Name: "my-container-3",
-					Kind: target.KindPostgres,
-					//nolint:gosec // test
-					Source: "postgresql://user:pass@localhost:5432/db",
+					Name:   "my-container-3",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
 					Meta:   map[string]string{"docker.containerID": "1122334455"},
 				},
 			},
@@ -147,10 +144,9 @@ func TestDockerProvider(t *testing.T) {
 			name: "multiple valid kinds",
 			containers: []container.Summary{
 				{
-					Names: []string{"/my-container"},
-					ID:    "1234567890",
-					//nolint:gosec // test
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
+					Names:  []string{"/my-container"},
+					ID:     "1234567890",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
 				},
 				{
 					Names:  []string{"/my-container-2"},
@@ -171,10 +167,9 @@ func TestDockerProvider(t *testing.T) {
 			},
 			wantTargets: []target.Target{
 				{
-					Name: "my-container",
-					Kind: target.KindPostgres,
-					//nolint:gosec // test
-					Source: "postgresql://user:pass@localhost:5432/db",
+					Name:   "my-container",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
 					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 				{
