@@ -2,11 +2,15 @@ package docker
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"zyp/internal/target"
 
 	"github.com/docker/docker/api/types/container"
 )
+
+// pg_dump's --restrict-key requires a non-empty alphanumeric string
+var pgRestrictKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 
 type kindResolver func(containerName string, labels map[string]string, mounts []container.MountPoint) (source string, err error)
 
@@ -16,7 +20,7 @@ var kindResolvers = map[target.Kind]kindResolver{
 	target.KindPostgres: resolvePostgres,
 }
 
-func parseLabels(containerName string, labels map[string]string, mounts []container.MountPoint) (target.Target, bool, error) {
+func parseLabels(containerName, containerID string, labels map[string]string, mounts []container.MountPoint) (target.Target, bool, error) {
 	if labels["zyp.enable"] != "true" {
 		return target.Target{}, false, nil
 	}
@@ -39,12 +43,21 @@ func parseLabels(containerName string, labels map[string]string, mounts []contai
 		return target.Target{}, false, err
 	}
 
+	meta := map[string]string{"docker.containerID": containerID}
+	if restrictKey := labels["zyp.pg-restrict-key"]; restrictKey != "" {
+		if !pgRestrictKeyPattern.MatchString(restrictKey) {
+			return target.Target{}, false, fmt.Errorf("container %s: zyp.pg-restrict-key must be non-empty and alphanumeric (pg_dump's own requirement)", containerName)
+		}
+		meta["postgres.restrict-key"] = restrictKey
+	}
+
 	target := target.Target{
 		Name:       name,
 		Kind:       kind,
 		Source:     source,
 		Repository: repository,
 		Compress:   compress,
+		Meta:       meta,
 	}
 	return target, true, nil
 }
@@ -65,6 +78,11 @@ func resolveHostPath(containerName string, labels map[string]string, mounts []co
 	return "", fmt.Errorf("container %s: zyp.file-path %s not found", containerName, backupPath)
 }
 
-func resolvePostgres(_ string, _ map[string]string, _ []container.MountPoint) (string, error) {
-	return "", nil // stub for testing, implement once collecter is implemented
+func resolvePostgres(containerName string, labels map[string]string, _ []container.MountPoint) (string, error) {
+	postgresURI := labels["zyp.pg-uri"]
+	if postgresURI == "" {
+		return "", fmt.Errorf("container %s: zyp.pg-uri label is not set", containerName)
+	}
+
+	return postgresURI, nil
 }

@@ -38,14 +38,15 @@ func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) map[
 	return results
 }
 
-func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.WorkDir) []collector.Dump {
+func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.WorkDir, providers []provider.Provider) []collector.Dump {
 	var dumps []collector.Dump
 	for _, t := range targets {
-		coll, ok := collector.Registered()[t.Kind]
+		constructor, ok := collector.Registered()[t.Kind]
 		if !ok {
 			slog.Warn("no collector for target kind, skipping", "target", t.Name, "kind", t.Kind)
 			continue
 		}
+		coll := constructor(providers)
 
 		dump, err := coll.Collect(ctx, t, wd)
 		if err != nil {
@@ -123,7 +124,7 @@ func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) 
 		targets = append(targets, discovered...)
 	}
 
-	dumps := collectDumps(ctx, targets, wd)
+	dumps := collectDumps(ctx, targets, wd, providers)
 
 	if len(dumps) == 0 {
 		slog.Info("nothing to back up")

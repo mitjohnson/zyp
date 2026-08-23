@@ -28,6 +28,18 @@ func (f *fakeContainerLister) Ping(_ context.Context) (types.Ping, error) {
 	return types.Ping{}, nil
 }
 
+func (f *fakeContainerLister) ContainerExecCreate(_ context.Context, _ string, _ container.ExecOptions) (container.ExecCreateResponse, error) {
+	return container.ExecCreateResponse{}, errors.New("not implemented")
+}
+
+func (f *fakeContainerLister) ContainerExecAttach(_ context.Context, _ string, _ container.ExecAttachOptions) (types.HijackedResponse, error) {
+	return types.HijackedResponse{}, errors.New("not implemented")
+}
+
+func (f *fakeContainerLister) ContainerExecInspect(_ context.Context, _ string) (container.ExecInspect, error) {
+	return container.ExecInspect{}, errors.New("not implemented")
+}
+
 func TestDockerProvider(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -62,15 +74,19 @@ func TestDockerProvider(t *testing.T) {
 			name: "prefixed container name",
 			containers: []container.Summary{
 				{
-					Names:  []string{"/my-container"},
-					ID:     "1234567890",
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres"},
+					Names: []string{"/my-container"},
+					ID:    "1234567890",
+					//nolint:gosec // test
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
 				},
 			},
 			wantTargets: []target.Target{
 				{
 					Name: "my-container",
 					Kind: target.KindPostgres,
+					//nolint:gosec // test
+					Source: "postgresql://user:pass@localhost:5432/db",
+					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 			},
 			wantErr: false,
@@ -79,15 +95,19 @@ func TestDockerProvider(t *testing.T) {
 			name: "non-prefixed container name",
 			containers: []container.Summary{
 				{
-					Names:  []string{"my-container"},
-					ID:     "1234567890",
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres"},
+					Names: []string{"my-container"},
+					ID:    "1234567890",
+					//nolint:gosec // test
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
 				},
 			},
 			wantTargets: []target.Target{
 				{
 					Name: "my-container",
 					Kind: target.KindPostgres,
+					//nolint:gosec // test
+					Source: "postgresql://user:pass@localhost:5432/db",
+					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 			},
 			wantErr: false,
@@ -106,15 +126,19 @@ func TestDockerProvider(t *testing.T) {
 					Labels: map[string]string{"zyp.enable": "true"},
 				},
 				{
-					Names:  []string{"/my-container-3"},
-					ID:     "1122334455",
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres"},
+					Names: []string{"/my-container-3"},
+					ID:    "1122334455",
+					//nolint:gosec // test
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
 				},
 			},
 			wantTargets: []target.Target{
 				{
 					Name: "my-container-3",
 					Kind: target.KindPostgres,
+					//nolint:gosec // test
+					Source: "postgresql://user:pass@localhost:5432/db",
+					Meta:   map[string]string{"docker.containerID": "1122334455"},
 				},
 			},
 			wantErr: false,
@@ -123,9 +147,10 @@ func TestDockerProvider(t *testing.T) {
 			name: "multiple valid kinds",
 			containers: []container.Summary{
 				{
-					Names:  []string{"/my-container"},
-					ID:     "1234567890",
-					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres"},
+					Names: []string{"/my-container"},
+					ID:    "1234567890",
+					//nolint:gosec // test
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://user:pass@localhost:5432/db"},
 				},
 				{
 					Names:  []string{"/my-container-2"},
@@ -148,11 +173,15 @@ func TestDockerProvider(t *testing.T) {
 				{
 					Name: "my-container",
 					Kind: target.KindPostgres,
+					//nolint:gosec // test
+					Source: "postgresql://user:pass@localhost:5432/db",
+					Meta:   map[string]string{"docker.containerID": "1234567890"},
 				},
 				{
 					Name:   "my-container-2",
 					Kind:   target.KindSQLite,
 					Source: "/mnt/data/db.sqlite",
+					Meta:   map[string]string{"docker.containerID": "0987654321"},
 				},
 			},
 			wantErr: false,

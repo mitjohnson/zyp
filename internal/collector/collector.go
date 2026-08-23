@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"zyp/internal/provider"
 	"zyp/internal/target"
 	"zyp/internal/workdir"
 )
@@ -15,12 +16,14 @@ type Collector interface {
 	Collect(ctx context.Context, t target.Target, wd *workdir.WorkDir) (Dump, error)
 }
 
-var registry = map[target.Kind]Collector{}
+type Constructor func(providers []provider.Provider) Collector
 
-func Register(kind target.Kind, c Collector) {
-	registry[kind] = c
+var registry = map[target.Kind]Constructor{}
+
+func Register(kind target.Kind, constructor Constructor) {
+	registry[kind] = constructor
 }
 
-func Registered() map[target.Kind]Collector {
+func Registered() map[target.Kind]Constructor {
 	return registry
 }

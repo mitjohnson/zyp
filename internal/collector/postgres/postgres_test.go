@@ -1,0 +1,355 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"zyp/internal/provider"
+	"zyp/internal/target"
+	"zyp/internal/workdir"
+)
+
+func TestPostgresCollector_Collect(t *testing.T) {
+	tests := []struct {
+		name      string
+		target    target.Target
+		breakPath bool
+		wantErr   bool
+	}{
+		{
+			name:    "wrong kind",
+			target:  target.Target{Name: "test-sqlite", Kind: target.KindSQLite},
+			wantErr: true,
+		},
+		{
+			name:    "empty source URI",
+			target:  target.Target{Name: "test-postgres", Kind: target.KindPostgres, Source: ""},
+			wantErr: true,
+		},
+		{
+			name: "pg_dump not found on host produces a clear error",
+			//nolint:gosec // test
+			target:    target.Target{Name: "test-postgres", Kind: target.KindPostgres, Source: "postgresql://user:pass@localhost/dbname"},
+			breakPath: true,
+			wantErr:   true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if test.breakPath {
+				t.Setenv("PATH", t.TempDir())
+			}
+
+			root := t.TempDir()
+			wd, err := workdir.Open(root)
+			if err != nil {
+				t.Fatalf("failed to open workdir: %v", err)
+			}
+			defer func() {
+				if err := wd.Close(); err != nil {
+					t.Errorf("close workdir: %v", err)
+				}
+			}()
+
+			collector := &Collector{}
+			_, err = collector.Collect(context.Background(), test.target, wd)
+
+			if (err != nil) != test.wantErr {
+				t.Errorf("Collect() error = %v, wantErr %v", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestBuildContainerExecCommand(t *testing.T) {
+	tests := []struct {
+		name        string
+		uri         string
+		restrictKey string
+		wantCmd     []string
+		wantEnv     []string
+		wantErr     bool
+	}{
+		//nolint:gosec // test
+		{
+			name:    "user and password produce -U and PGPASSWORD",
+			uri:     "postgresql://myuser:mypass@localhost:5432/mydb",
+			wantCmd: []string{"pg_dump", "-U", "myuser", "mydb"},
+			wantEnv: []string{"PGPASSWORD=mypass"},
+		},
+		{
+			name:    "no password omits PGPASSWORD",
+			uri:     "postgresql://myuser@localhost:5432/mydb",
+			wantCmd: []string{"pg_dump", "-U", "myuser", "mydb"},
+			wantEnv: nil,
+		},
+		{
+			name:    "no user omits -U",
+			uri:     "postgresql://localhost:5432/mydb",
+			wantCmd: []string{"pg_dump", "mydb"},
+			wantEnv: nil,
+		},
+		//nolint:gosec // test
+		{
+			name:        "restrict key is passed through as its own flag",
+			uri:         "postgresql://myuser:mypass@localhost:5432/mydb",
+			restrictKey: "myKey123",
+			wantCmd:     []string{"pg_dump", "-U", "myuser", "--restrict-key=myKey123", "mydb"},
+			wantEnv:     []string{"PGPASSWORD=mypass"},
+		},
+		//nolint:gosec // test
+		{
+			name:    "missing database name errors",
+			uri:     "postgresql://myuser:mypass@localhost:5432/",
+			wantErr: true,
+		},
+		{
+			name:    "unparseable uri errors",
+			uri:     "postgresql://%zz",
+			wantErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gotCmd, gotEnv, err := buildContainerExecCommand(test.uri, test.restrictKey)
+
+			if (err != nil) != test.wantErr {
+				t.Fatalf("buildContainerExecCommand() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if test.wantErr {
+				return
+			}
+			if !reflect.DeepEqual(gotCmd, test.wantCmd) {
+				t.Errorf("cmd = %v, want %v", gotCmd, test.wantCmd)
+			}
+			if !reflect.DeepEqual(gotEnv, test.wantEnv) {
+				t.Errorf("env = %v, want %v", gotEnv, test.wantEnv)
+			}
+		})
+	}
+}
+
+func TestBuildHostPgDumpArgs(t *testing.T) {
+	tests := []struct {
+		name        string
+		uri         string
+		dest        string
+		restrictKey string
+		want        []string
+	}{
+		//nolint:gosec // test
+		{
+			name: "no restrict key",
+			uri:  "postgresql://user:pass@localhost/db",
+			dest: "/tmp/dump.sql",
+			want: []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql"},
+		},
+		//nolint:gosec // test
+		{
+			name:        "with restrict key",
+			uri:         "postgresql://user:pass@localhost/db",
+			dest:        "/tmp/dump.sql",
+			restrictKey: "myKey123",
+			want:        []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql", "--restrict-key=myKey123"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := buildHostPgDumpArgs(test.uri, test.dest, test.restrictKey)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Errorf("buildHostPgDumpArgs() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+type fakeNonExecProvider struct{}
+
+func (fakeNonExecProvider) Name() string                                      { return "non-exec" }
+func (fakeNonExecProvider) Discover(context.Context) ([]target.Target, error) { return nil, nil }
+func (fakeNonExecProvider) HealthCheck(context.Context) error                 { return nil }
+
+type fakeExecProvider struct {
+	stdout []byte
+	err    error
+}
+
+func (fakeExecProvider) Name() string                                      { return "fake-exec" }
+func (fakeExecProvider) Discover(context.Context) ([]target.Target, error) { return nil, nil }
+func (fakeExecProvider) HealthCheck(context.Context) error                 { return nil }
+
+func (f fakeExecProvider) Exec(context.Context, string, []string, []string) ([]byte, []byte, error) {
+	return f.stdout, nil, f.err
+}
+
+func TestCollectViaFirstExecProvider(t *testing.T) {
+	tests := []struct {
+		name      string
+		providers []provider.Provider
+		wantOK    bool
+	}{
+		{
+			name:      "no providers falls back",
+			providers: nil,
+			wantOK:    false,
+		},
+		{
+			name:      "provider without exec capability is skipped, falls back",
+			providers: []provider.Provider{fakeNonExecProvider{}},
+			wantOK:    false,
+		},
+		{
+			name:      "exec-capable provider succeeds",
+			providers: []provider.Provider{fakeExecProvider{stdout: []byte("-- dump content")}},
+			wantOK:    true,
+		},
+		{
+			name:      "exec-capable provider erroring falls back rather than failing outright",
+			providers: []provider.Provider{fakeExecProvider{err: errors.New("boom")}},
+			wantOK:    false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "dump.sql")
+
+			got := collectViaFirstExecProvider(
+				context.Background(), test.providers,
+				"test-target", "container-id",
+				"postgresql://user:pass@ignored/dbname", dest, "",
+			)
+
+			if got != test.wantOK {
+				t.Errorf("collectViaFirstExecProvider() = %v, want %v", got, test.wantOK)
+			}
+		})
+	}
+}
+
+func TestFinalize(t *testing.T) {
+	tests := []struct {
+		name       string
+		createFile bool
+		wantErr    bool
+	}{
+		{
+			name:       "stamps mtime and returns the dump",
+			createFile: true,
+		},
+		{
+			name:       "missing file errors",
+			createFile: false,
+			wantErr:    true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "dump.sql")
+			if test.createFile {
+				if err := os.WriteFile(dest, []byte("dump content"), 0o600); err != nil {
+					t.Fatalf("write dump: %v", err)
+				}
+			}
+
+			tgt := target.Target{Name: "test-postgres", Kind: target.KindPostgres}
+			dump, err := finalize(tgt, dest)
+
+			if (err != nil) != test.wantErr {
+				t.Fatalf("finalize() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if test.wantErr {
+				return
+			}
+			if dump.Path != dest {
+				t.Errorf("dump.Path = %q, want %q", dump.Path, dest)
+			}
+			if !reflect.DeepEqual(dump.Target, tgt) {
+				t.Errorf("dump.Target = %+v, want %+v", dump.Target, tgt)
+			}
+		})
+	}
+}
+
+// TODO: find a better way to test without needing a shell script
+const fakePgDumpScript = `#!/bin/sh
+if [ -n "$HELPER_LOG" ]; then
+  echo "ARGS:$@" >> "$HELPER_LOG"
+fi
+if [ -n "$HELPER_EXIT_CODE" ]; then
+  echo "boom" >&2
+  exit "$HELPER_EXIT_CODE"
+fi
+exit 0
+`
+
+func writeFakePgDump(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pg_dump")
+	if err := os.WriteFile(path, []byte(fakePgDumpScript), 0o755); err != nil {
+		t.Fatalf("write fake pg_dump: %v", err)
+	}
+	return dir
+}
+
+func TestCollectViaHostPgDump(t *testing.T) {
+	tests := []struct {
+		name            string
+		exitCode        string
+		wantErr         bool
+		wantErrContains string
+	}{
+		{
+			name: "succeeds and passes the expected args",
+		},
+		{
+			name:            "wraps stderr into the error on failure",
+			exitCode:        "1",
+			wantErr:         true,
+			wantErrContains: "boom",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("PATH", writeFakePgDump(t))
+
+			logPath := filepath.Join(t.TempDir(), "calls.log")
+			t.Setenv("HELPER_LOG", logPath)
+			if test.exitCode != "" {
+				t.Setenv("HELPER_EXIT_CODE", test.exitCode)
+			}
+
+			dest := filepath.Join(t.TempDir(), "dump.sql")
+			//nolint:gosec // test
+			const uri = "postgresql://user:pass@localhost/db"
+			err := collectViaHostPgDump(context.Background(), uri, dest, "myKey123")
+
+			if (err != nil) != test.wantErr {
+				t.Fatalf("collectViaHostPgDump() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if test.wantErrContains != "" && (err == nil || !strings.Contains(err.Error(), test.wantErrContains)) {
+				t.Errorf("expected error to contain %q, got: %v", test.wantErrContains, err)
+			}
+
+			logged, readErr := os.ReadFile(logPath)
+			if readErr != nil {
+				t.Fatalf("read call log: %v", readErr)
+			}
+			wantArgs := "ARGS:" + strings.Join([]string{uri, "-f", dest, "--restrict-key=myKey123"}, " ")
+			if !strings.Contains(string(logged), wantArgs) {
+				t.Errorf("expected call log to contain %q, got:\n%s", wantArgs, logged)
+			}
+		})
+	}
+}
