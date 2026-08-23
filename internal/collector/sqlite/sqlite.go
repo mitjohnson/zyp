@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 
 	// Register SQLite driver.
 	_ "modernc.org/sqlite"
 
 	"zyp/internal/collector"
+	"zyp/internal/provider"
 	"zyp/internal/target"
 	"zyp/internal/workdir"
 )
@@ -19,7 +19,9 @@ import (
 type Collector struct{}
 
 func init() {
-	collector.Register(target.KindSQLite, &Collector{})
+	collector.Register(target.KindSQLite, func(_ []provider.Provider) collector.Collector {
+		return &Collector{}
+	})
 }
 
 func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.WorkDir) (collector.Dump, error) {
@@ -47,14 +49,7 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("failed to create sqlite backup: %w", err)
 	}
 
-	// Stamp the scratch copy with the source's own mtime to produce a stable mtime across runs.
-	// This assists restics ability to detect changes and avoid rehashing unmodified files.
-	srcInfo, err := os.Stat(t.Source)
-	if err != nil {
-		return collector.Dump{}, fmt.Errorf("failed to stat sqlite source: %w", err)
-	}
-
-	if err := os.Chtimes(dest, srcInfo.ModTime(), srcInfo.ModTime()); err != nil {
+	if err := workdir.MirrorSourceMTime(dest, t.Source); err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to set scratch file mtime: %w", err)
 	}
 

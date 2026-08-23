@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"zyp/internal/target"
 	"zyp/internal/workdir"
@@ -31,10 +32,13 @@ func createTestSqliteDB(path string) (err error) {
 }
 
 func TestSqliteCollector_Collect(t *testing.T) {
+	wantMirroredMTime := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+
 	tests := []struct {
-		name    string
-		setup   func(t *testing.T, wd *workdir.WorkDir) target.Target
-		wantErr bool
+		name      string
+		setup     func(t *testing.T, wd *workdir.WorkDir) target.Target
+		wantErr   bool
+		wantMTime *time.Time
 	}{
 		{
 			name: "valid sqlite target",
@@ -45,6 +49,23 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				}
 				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
 			},
+		},
+		{
+			// Locks in that the scratch copy's mtime tracks the real source db's mtime
+			// (via workdir.MirrorSourceMTime), which is what lets backup engines dedupe
+			// unchanged dumps while still detecting real changes.
+			name: "mirrors source db's mtime",
+			setup: func(t *testing.T, _ *workdir.WorkDir) target.Target {
+				dbPath := filepath.Join(t.TempDir(), "test.db")
+				if err := createTestSqliteDB(dbPath); err != nil {
+					t.Fatalf("failed to create test sqlite database: %v", err)
+				}
+				if err := os.Chtimes(dbPath, wantMirroredMTime, wantMirroredMTime); err != nil {
+					t.Fatalf("chtimes source db: %v", err)
+				}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+			},
+			wantMTime: &wantMirroredMTime,
 		},
 		{
 			name: "wrong kind",
@@ -110,6 +131,16 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				wantPath := filepath.Join(root, target.Name, filepath.Base(target.Source))
 				if got.Path != wantPath {
 					t.Errorf("Collect() got path = %v, want %v", got.Path, wantPath)
+				}
+
+				if test.wantMTime != nil {
+					info, err := os.Stat(got.Path)
+					if err != nil {
+						t.Fatalf("stat scratch file: %v", err)
+					}
+					if !info.ModTime().Equal(*test.wantMTime) {
+						t.Errorf("scratch file mtime = %v, want %v", info.ModTime(), *test.wantMTime)
+					}
 				}
 			}
 		})
