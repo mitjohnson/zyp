@@ -9,8 +9,12 @@ import (
 	"github.com/docker/docker/api/types/container"
 )
 
-// pg_dump's --restrict-key requires a non-empty alphanumeric string
-var pgRestrictKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+var (
+	// pg_dump's --restrict-key requires a non-empty alphanumeric string
+	pgRestrictKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+	safeNamePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	traversalPattern     = regexp.MustCompile(`(^|/)\.\.(/|$)`)
+)
 
 type kindResolver func(containerName string, labels map[string]string, mounts []container.MountPoint) (source string, err error)
 
@@ -41,6 +45,10 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 	source, err := resolve(containerName, labels, mounts)
 	if err != nil {
 		return target.Target{}, false, err
+	}
+
+	if traversalPattern.MatchString(source) || !safeNamePattern.MatchString(name) {
+		return target.Target{}, false, fmt.Errorf("container %s: detected potential path traversal, skipping target", containerName)
 	}
 
 	meta := map[string]string{"docker.containerID": containerID}

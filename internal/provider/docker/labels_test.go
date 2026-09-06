@@ -135,6 +135,128 @@ func TestParseLabels(t *testing.T) {
 		}
 	})
 
+	t.Run("path traversal safety", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			labels  map[string]string
+			mounts  []container.MountPoint
+			wantOk  bool
+			wantErr bool
+		}{
+			{
+				name: "zyp.name with parent directory traversal is rejected",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/db.sqlite3",
+					"zyp.name":      "../../etc/passwd",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "zyp.name with embedded traversal segment is rejected",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/db.sqlite3",
+					"zyp.name":      "foo/../bar",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "zyp.file-path escaping the mount via parent directory segments is rejected, even with a safe name",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/../../../etc/shadow",
+					"zyp.name":      "totally-safe-name",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "zyp.file-path escaping the mount from a subdirectory is rejected",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/sub/../../outside/secret",
+					"zyp.name":      "totally-safe-name",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "zyp.file-path ending in a traversal segment is rejected",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/foo/..",
+					"zyp.name":      "totally-safe-name",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "both an unsafe name and a traversing source is rejected",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/../../etc/shadow",
+					"zyp.name":      "../evil",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  false,
+				wantErr: true,
+			},
+			{
+				name: "a filename that merely contains dots, without a traversal segment, is allowed",
+				labels: map[string]string{
+					"zyp.enable":    "true",
+					"zyp.kind":      "sqlite",
+					"zyp.file-path": "/data/db..backup.sqlite3",
+					"zyp.name":      "totally-safe-name",
+				},
+				mounts: []container.MountPoint{
+					{Destination: "/data", Source: "/srv/prod/vaultwarden/data"},
+				},
+				wantOk:  true,
+				wantErr: false,
+			},
+		}
+
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				_, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts)
+
+				if ok != test.wantOk {
+					t.Errorf("ok = %v, want %v", ok, test.wantOk)
+				}
+				if (err != nil) != test.wantErr {
+					t.Errorf("err = %v, wantErr %v", err, test.wantErr)
+				}
+			})
+		}
+	})
+
 	t.Run("postgres", func(t *testing.T) {
 		tests := []struct {
 			name       string
