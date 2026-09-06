@@ -29,7 +29,7 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("invalid target kind: %s", t.Kind)
 	}
 
-	con, err := sql.Open("sqlite", t.Source)
+	con, err := sql.Open("sqlite", "file:"+t.Source+"?mode=ro")
 	if err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to open sqlite database: %w", err)
 	}
