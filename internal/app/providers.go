@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 
 	// Registers docker provider
@@ -11,23 +13,26 @@ import (
 	"zyp/internal/provider"
 )
 
-func BuildProviders(ctx context.Context, cfg config.Config) []provider.Provider {
+func BuildProviders(ctx context.Context, cfg config.Config) ([]provider.Provider, error) {
 	var providers []provider.Provider
+	var errs []error
 
 	for name, rawCfg := range cfg.Providers {
 		constructor, ok := provider.Registered()[name]
 		if !ok {
-			slog.Warn("unknown provider in config, skipping", "provider", name)
+			slog.Error("unknown provider in config", "provider", name)
+			errs = append(errs, fmt.Errorf("providers: unknown provider in config %s", name))
 			continue
 		}
 
 		p, enabled, err := constructor(ctx, rawCfg)
-		if !enabled {
-			slog.Info("provider disabled, skipping", "provider", name)
+		if err != nil {
+			slog.Error("provider unavailable, skipping", "provider", name, "error", err)
+			errs = append(errs, fmt.Errorf("providers: provider unavailable %s: %w", name, err))
 			continue
 		}
-		if err != nil {
-			slog.Warn("provider unavailable, skipping", "provider", name, "error", err)
+		if !enabled {
+			slog.Info("provider disabled, skipping", "provider", name)
 			continue
 		}
 
@@ -35,5 +40,5 @@ func BuildProviders(ctx context.Context, cfg config.Config) []provider.Provider 
 		providers = append(providers, p)
 	}
 
-	return providers
+	return providers, errors.Join(errs...)
 }
