@@ -24,6 +24,7 @@ func TestMain(m *testing.M) {
 func runZyp(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 
+	//nolint:gosec // test
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")
 	var out, errOut bytes.Buffer
