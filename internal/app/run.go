@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -25,38 +27,45 @@ import (
 // once, independent of how many repositories are configured.
 const maxConcurrentRepositoryBackups = 4
 
-func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) map[string][]target.Target {
+func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) (map[string][]target.Target, error) {
 	results := map[string][]target.Target{}
+	var errs []error
+
 	for _, p := range providers {
 		targets, err := p.Discover(ctx)
 		if err != nil {
-			slog.Warn("provider discovery failed", "provider", p)
-			continue
+			slog.Error("provider discovery failed", "provider", p.Name(), "error", err)
+			errs = append(errs, fmt.Errorf("discover %s: %w", p.Name(), err))
 		}
 		results[p.Name()] = targets
 	}
-	return results
+	return results, errors.Join(errs...)
 }
 
-func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.WorkDir, providers []provider.Provider) []collector.Dump {
+func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.WorkDir, providers []provider.Provider) ([]collector.Dump, error) {
 	var dumps []collector.Dump
+	var errs []error
+
 	for _, t := range targets {
 		constructor, ok := collector.Registered()[t.Kind]
 		if !ok {
-			slog.Warn("no collector for target kind, skipping", "target", t.Name, "kind", t.Kind)
+			slog.Error("no collector for target kind, skipping", "target", t.Name, "kind", t.Kind)
+			errs = append(errs, fmt.Errorf("collect %s: no collector for %q", t.Name, t.Kind))
 			continue
 		}
+
 		coll := constructor(providers)
 
 		dump, err := coll.Collect(ctx, t, wd)
 		if err != nil {
-			slog.Warn("failed to collect target", "target", t.Name, "error", err)
+			slog.Error("failed to collect target", "target", t.Name, "error", err)
+			errs = append(errs, fmt.Errorf("collect %s: %w", t.Name, err))
 			continue
 		}
 
 		dumps = append(dumps, dump)
 	}
-	return dumps
+	return dumps, errors.Join(errs...)
 }
 
 func defaultWorkDirPath() string {
@@ -79,33 +88,46 @@ func groupByRepository(dumps []collector.Dump, cfg config.Config) map[string][]c
 	return groups
 }
 
-func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg config.Config) {
+func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg config.Config) error {
 	var g errgroup.Group
+	var errMutex sync.Mutex
+	var errs []error
+
 	g.SetLimit(maxConcurrentRepositoryBackups)
 
 	for name, dumps := range groups {
 		repo, ok := cfg.Repositories[name]
 		if !ok {
-			slog.Warn("unknown repository, skipping", "repository", name)
+			slog.Error("unknown repository, skipping", "repository", name)
+			errMutex.Lock()
+			errs = append(errs, fmt.Errorf("backup %s: %s", name, "unknown repository"))
+			errMutex.Unlock()
 			continue
 		}
 
 		constructor, ok := engine.Registered()[repo.Engine]
 		if !ok {
-			slog.Warn("unsupported engine, skipping", "repository", name, "engine", repo.Engine)
+			slog.Error("unsupported engine, skipping", "repository", name, "engine", repo.Engine)
+			errMutex.Lock()
+			errs = append(errs, fmt.Errorf("backup %s: unsupported engine %q", name, repo.Engine))
+			errMutex.Unlock()
 			continue
 		}
 
 		eng := constructor(repo)
 		g.Go(func() error {
 			if err := eng.Backup(ctx, dumps); err != nil {
-				slog.Warn("backup failed", "repository", name, "error", err)
+				slog.Error("backup failed", "repository", name, "error", err)
+				errMutex.Lock()
+				errs = append(errs, fmt.Errorf("backup to %s: %w", name, err))
+				errMutex.Unlock()
 			}
 			return nil
 		})
 	}
 
 	_ = g.Wait()
+	return errors.Join(errs...)
 }
 
 func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) error {
@@ -120,18 +142,20 @@ func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) 
 	}()
 
 	var targets []target.Target
-	for _, discovered := range DiscoverAllTargets(ctx, providers) {
-		targets = append(targets, discovered...)
+	discovered, discoverErrs := DiscoverAllTargets(ctx, providers)
+
+	for _, found := range discovered {
+		targets = append(targets, found...)
 	}
 
-	dumps := collectDumps(ctx, targets, wd, providers)
+	dumps, collectErrs := collectDumps(ctx, targets, wd, providers)
 
 	if len(dumps) == 0 {
 		slog.Info("nothing to back up")
-		return nil
+		return errors.Join(discoverErrs, collectErrs)
 	}
 
-	backupGroups(ctx, groupByRepository(dumps, cfg), cfg)
+	backupErrs := backupGroups(ctx, groupByRepository(dumps, cfg), cfg)
 
-	return nil
+	return errors.Join(discoverErrs, collectErrs, backupErrs)
 }

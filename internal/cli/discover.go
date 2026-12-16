@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -20,8 +21,8 @@ var discoverCmd = &cobra.Command{
 		}
 
 		ctx := cmd.Context()
-		providers := app.BuildProviders(ctx, cfg)
-		discovered := app.DiscoverAllTargets(ctx, providers)
+		providers, providerErrs := app.BuildProviders(ctx, cfg)
+		discovered, discoveredErrs := app.DiscoverAllTargets(ctx, providers)
 
 		data, err := json.MarshalIndent(discovered, "", "  ")
 		if err != nil {
@@ -30,6 +31,6 @@ var discoverCmd = &cobra.Command{
 
 		fmt.Println(string(data))
 
-		return nil
+		return errors.Join(providerErrs, discoveredErrs)
 	},
 }

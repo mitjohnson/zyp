@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -19,8 +20,10 @@ var backupCmd = &cobra.Command{
 		}
 
 		ctx := cmd.Context()
-		providers := app.BuildProviders(ctx, cfg)
+		providers, providerErrs := app.BuildProviders(ctx, cfg)
 
-		return app.Run(ctx, cfg, providers)
+		runErrs := app.Run(ctx, cfg, providers)
+
+		return errors.Join(providerErrs, runErrs)
 	},
 }

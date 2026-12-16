@@ -9,8 +9,10 @@ import (
 var confPath string
 
 var rootCmd = &cobra.Command{
-	Use:   "zyp",
-	Short: "Zyp is a backup tool for various data sources",
+	Use:           "zyp",
+	Short:         "Zyp is a backup tool for various data sources",
+	SilenceErrors: true,
+	SilenceUsage:  true,
 }
 
 func init() {

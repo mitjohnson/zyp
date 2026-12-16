@@ -31,6 +31,17 @@ func createTestSqliteDB(path string) (err error) {
 	return nil
 }
 
+func TestCollect_NotADatabase(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	if err := os.WriteFile(dbPath, []byte("hello, this is not sqlite"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	if _, err := (&Collector{}).Collect(context.Background(), sqliteTarget(dbPath), openWorkDir(t)); err == nil {
+		t.Fatal("Collect() error = nil, want error for non-database file")
+	}
+}
+
 func TestSqliteCollector_Collect(t *testing.T) {
 	wantMirroredMTime := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
 
