@@ -24,7 +24,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # Comment events run against main, so check out the PR's code
+          # explicitly, with full history to diff it against main.
+          ref: refs/pull/${{ github.event.issue.number }}/merge
+          fetch-depth: 0
 
       - name: Run Claude Code Review
         id: claude-review
