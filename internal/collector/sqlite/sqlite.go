@@ -51,16 +51,16 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("failed to open sqlite database: %w", connErr)
 	}
 
-	var mode string
-	if journalErr := con.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); journalErr != nil {
-		return collector.Dump{}, fmt.Errorf("failed to collect journal mode: %w", journalErr)
-	}
-
 	defer func() {
 		if closeErr := con.Close(); closeErr != nil {
 			slog.Warn("failed to close sqlite connection", "error", closeErr)
 		}
 	}()
+
+	var mode string
+	if journalErr := con.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); journalErr != nil {
+		return collector.Dump{}, fmt.Errorf("failed to collect journal mode: %w", journalErr)
+	}
 
 	dest, workDirErr := wd.Path(t.Name, filepath.Base(t.Source))
 	if workDirErr != nil {
