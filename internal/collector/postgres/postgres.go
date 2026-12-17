@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -18,7 +19,7 @@ import (
 )
 
 type execProvider interface {
-	Exec(ctx context.Context, containerID string, cmd []string, env []string) (stdout, stderr []byte, err error)
+	Exec(ctx context.Context, containerID string, cmd []string, env []string, stdout io.Writer) error
 }
 
 type Collector struct {
@@ -96,13 +97,22 @@ func collectViaContainerExec(ctx context.Context, ep execProvider, containerID, 
 		return err
 	}
 
-	stdout, _, err := ep.Exec(ctx, containerID, cmd, env)
-	if err != nil {
-		return fmt.Errorf("container exec pg_dump: %w", err)
+	//nolint:gosec // dest is derived from the workdir, not external input
+	file, fileErr := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if fileErr != nil {
+		return fmt.Errorf("create dump file: %w", fileErr)
 	}
 
-	if err := os.WriteFile(dest, stdout, 0o600); err != nil {
-		return fmt.Errorf("write dump: %w", err)
+	if dumpErr := ep.Exec(ctx, containerID, cmd, env, file); dumpErr != nil {
+		_ = file.Close()
+		if rmErr := os.Remove(dest); rmErr != nil {
+			slog.Warn("failed to remove partial dump", "path", dest, "error", rmErr)
+		}
+		return fmt.Errorf("container exec pg_dump: %w", dumpErr)
+	}
+
+	if fileCloseErr := file.Close(); fileCloseErr != nil {
+		return fmt.Errorf("write dump: %w", fileCloseErr)
 	}
 
 	return nil

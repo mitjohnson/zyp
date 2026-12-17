@@ -1,9 +1,12 @@
 package docker
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,11 +14,20 @@ import (
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/pkg/stdcopy"
 )
 
 type fakeContainerLister struct {
 	containers []container.Summary
 	err        error
+
+	// exec behaviour
+	execStdout   string
+	execStderr   string
+	execExitCode int
+	createErr    error
+	attachErr    error
+	inspectErr   error
 }
 
 func (f *fakeContainerLister) ContainerList(_ context.Context, _ container.ListOptions) ([]container.Summary, error) {
@@ -30,15 +42,38 @@ func (f *fakeContainerLister) Ping(_ context.Context) (types.Ping, error) {
 }
 
 func (f *fakeContainerLister) ContainerExecCreate(_ context.Context, _ string, _ container.ExecOptions) (container.ExecCreateResponse, error) {
-	return container.ExecCreateResponse{}, errors.New("not implemented")
+	if f.createErr != nil {
+		return container.ExecCreateResponse{}, f.createErr
+	}
+	return container.ExecCreateResponse{ID: "exec-id"}, nil
 }
 
 func (f *fakeContainerLister) ContainerExecAttach(_ context.Context, _ string, _ container.ExecAttachOptions) (types.HijackedResponse, error) {
-	return types.HijackedResponse{}, errors.New("not implemented")
+	if f.attachErr != nil {
+		return types.HijackedResponse{}, f.attachErr
+	}
+
+	var stream bytes.Buffer
+	if f.execStdout != "" {
+		if _, err := stdcopy.NewStdWriter(&stream, stdcopy.Stdout).Write([]byte(f.execStdout)); err != nil {
+			return types.HijackedResponse{}, err
+		}
+	}
+	if f.execStderr != "" {
+		if _, err := stdcopy.NewStdWriter(&stream, stdcopy.Stderr).Write([]byte(f.execStderr)); err != nil {
+			return types.HijackedResponse{}, err
+		}
+	}
+
+	conn, _ := net.Pipe()
+	return types.HijackedResponse{Conn: conn, Reader: bufio.NewReader(&stream)}, nil
 }
 
 func (f *fakeContainerLister) ContainerExecInspect(_ context.Context, _ string) (container.ExecInspect, error) {
-	return container.ExecInspect{}, errors.New("not implemented")
+	if f.inspectErr != nil {
+		return container.ExecInspect{}, f.inspectErr
+	}
+	return container.ExecInspect{ExitCode: f.execExitCode}, nil
 }
 
 //nolint:gosec // test
