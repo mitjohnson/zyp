@@ -71,10 +71,18 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		p.containers = map[string]string{}
 	}
 
+	byName := make(map[string]string, len(containers))
+	for _, c := range containers {
+		byName[containerName(c)] = c.ID
+	}
+	lookup := func(name string) (string, bool) {
+		id, ok := byName[name]
+		return id, ok
+	}
+
 	var targets []target.Target
 	for _, c := range containers {
-		name := strings.TrimPrefix(c.Names[0], "/")
-		target, ok, err := parseLabels(name, c.ID, c.Labels, c.Mounts)
+		target, ok, err := parseLabels(containerName(c), c.ID, c.Labels, c.Mounts, lookup)
 
 		if err != nil {
 			errs = append(errs, err)
@@ -82,7 +90,7 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		}
 
 		if ok {
-			p.containers[target.Name] = c.ID
+			p.containers[target.Name] = target.Meta["docker.containerID"]
 			targets = append(targets, target)
 		}
 	}
@@ -99,4 +107,11 @@ func (p *Provider) HealthCheck(ctx context.Context) error {
 
 func (p *Provider) Name() string {
 	return "docker"
+}
+
+func containerName(c container.Summary) string {
+	if len(c.Names) == 0 {
+		return c.ID
+	}
+	return strings.TrimPrefix(c.Names[0], "/")
 }

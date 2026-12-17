@@ -83,7 +83,11 @@ func (f *fakeContainerLister) ContainerExecInspect(_ context.Context, _ string) 
 }
 
 //nolint:gosec // test
-const testPgURI = "postgresql://user:pass@localhost:5432/db"
+const (
+	testPgURI          = "postgresql://user:pass@localhost:5432/db"
+	testImmichPgURI    = "postgres://postgres:pw@postgres:5432/immich"
+	testPaperlessPgURI = "postgres://paperless:pw@postgres:5432/paperless"
+)
 
 func TestDockerProvider(t *testing.T) {
 	tests := []struct {
@@ -185,6 +189,45 @@ func TestDockerProvider(t *testing.T) {
 			wantErrMsgs: []string{
 				"container my-container: unsupported kind invalid-kind",
 				"container my-container-2: zyp.kind label is not set",
+			},
+		},
+		{
+			name: "apps sharing one postgres container",
+			containers: []container.Summary{
+				{
+					Names: []string{"/postgres"},
+					ID:    "db-id",
+				},
+				{
+					Names: []string{"/immich"},
+					ID:    "immich-id",
+					Labels: map[string]string{
+						"zyp.enable": "true", "zyp.kind": "postgres",
+						"zyp.pg-uri": testImmichPgURI, "zyp.pg-container": "postgres",
+					},
+				},
+				{
+					Names: []string{"/paperless"},
+					ID:    "paperless-id",
+					Labels: map[string]string{
+						"zyp.enable": "true", "zyp.kind": "postgres",
+						"zyp.pg-uri": testPaperlessPgURI, "zyp.pg-container": "postgres",
+					},
+				},
+			},
+			wantTargets: []target.Target{
+				{
+					Name:   "immich",
+					Kind:   target.KindPostgres,
+					Source: testImmichPgURI,
+					Meta:   map[string]string{"docker.containerID": "db-id", "docker.pg-container": "postgres"},
+				},
+				{
+					Name:   "paperless",
+					Kind:   target.KindPostgres,
+					Source: testPaperlessPgURI,
+					Meta:   map[string]string{"docker.containerID": "db-id", "docker.pg-container": "postgres"},
+				},
 			},
 		},
 		{

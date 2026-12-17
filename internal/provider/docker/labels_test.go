@@ -14,7 +14,7 @@ const testContainerID = "container-id-123"
 
 func TestParseLabels(t *testing.T) {
 	t.Run("not opted in", func(t *testing.T) {
-		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{}, nil)
+		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{}, nil, nil)
 		if ok {
 			t.Errorf("ok = %v, want false", ok)
 		}
@@ -27,7 +27,7 @@ func TestParseLabels(t *testing.T) {
 		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{
 			"zyp.enable": "true",
 			"zyp.kind":   "mongodb",
-		}, nil)
+		}, nil, nil)
 		if ok {
 			t.Errorf("ok = %v, want false", ok)
 		}
@@ -42,7 +42,7 @@ func TestParseLabels(t *testing.T) {
 			"label empty":  {"zyp.enable": "true", "zyp.kind": ""},
 		} {
 			t.Run(name, func(t *testing.T) {
-				_, ok, err := parseLabels("test-container", testContainerID, labels, nil)
+				_, ok, err := parseLabels("test-container", testContainerID, labels, nil, nil)
 				if ok {
 					t.Errorf("ok = %v, want false", ok)
 				}
@@ -58,7 +58,7 @@ func TestParseLabels(t *testing.T) {
 		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{
 			"zyp.enable": "true",
 			"zyp.kind":   " ",
-		}, nil)
+		}, nil, nil)
 		if ok {
 			t.Errorf("ok = %v, want false", ok)
 		}
@@ -154,7 +154,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil)
+				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, nil)
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
 				}
@@ -256,7 +256,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts)
+				got, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -381,7 +381,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				_, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts)
+				_, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -464,7 +464,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil)
+				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -473,6 +473,97 @@ func TestParseLabels(t *testing.T) {
 					t.Errorf("err = %v, wantErr %v", err, test.wantErr)
 				}
 				if test.wantOk && !reflect.DeepEqual(got, test.wantTarget) {
+					t.Errorf("target = %+v, want %+v", got, test.wantTarget)
+				}
+			})
+		}
+	})
+
+	t.Run("zyp.pg-container", func(t *testing.T) {
+		//nolint:gosec // test
+		const pgURI = "postgresql://paperless:pass@postgres:5432/paperless"
+		const dbID = "db-container-id"
+		lookup := func(name string) (string, bool) {
+			if name == "postgres" {
+				return dbID, true
+			}
+			return "", false
+		}
+
+		tests := []struct {
+			name       string
+			labels     map[string]string
+			wantOk     bool
+			wantErrMsg string
+			wantTarget target.Target
+		}{
+			{
+				name: "execs into the named container",
+				labels: map[string]string{
+					"zyp.enable":       "true",
+					"zyp.kind":         "postgres",
+					"zyp.pg-uri":       pgURI,
+					"zyp.pg-container": "postgres",
+				},
+				wantOk: true,
+				wantTarget: target.Target{
+					Name:   "test-container",
+					Kind:   target.KindPostgres,
+					Source: pgURI,
+					Meta: map[string]string{
+						"docker.containerID":  dbID,
+						"docker.pg-container": "postgres",
+					},
+				},
+			},
+			{
+				name: "container that is not running errors",
+				labels: map[string]string{
+					"zyp.enable":       "true",
+					"zyp.kind":         "postgres",
+					"zyp.pg-uri":       pgURI,
+					"zyp.pg-container": "missing",
+				},
+				wantErrMsg: `container test-container: zyp.pg-container "missing" is not a running container`,
+			},
+			{
+				name: "invalid container name errors",
+				labels: map[string]string{
+					"zyp.enable":       "true",
+					"zyp.kind":         "postgres",
+					"zyp.pg-uri":       pgURI,
+					"zyp.pg-container": "../postgres",
+				},
+				wantErrMsg: `container test-container: zyp.pg-container "../postgres" is not a valid container name`,
+			},
+			{
+				name: "does not apply to sqlite",
+				labels: map[string]string{
+					"zyp.enable":       "true",
+					"zyp.kind":         "sqlite",
+					"zyp.file-path":    "/data/app.db",
+					"zyp.pg-container": "postgres",
+				},
+				wantErrMsg: "container test-container: label zyp.pg-container does not apply to kind sqlite",
+			},
+		}
+
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, lookup)
+				if ok != test.wantOk {
+					t.Errorf("ok = %v, want %v", ok, test.wantOk)
+				}
+				if test.wantErrMsg != "" {
+					if err == nil || err.Error() != test.wantErrMsg {
+						t.Errorf("err = %v, want %q", err, test.wantErrMsg)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				if !reflect.DeepEqual(got, test.wantTarget) {
 					t.Errorf("target = %+v, want %+v", got, test.wantTarget)
 				}
 			})
