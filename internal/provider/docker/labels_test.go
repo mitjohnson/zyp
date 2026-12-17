@@ -35,6 +35,24 @@ func TestParseLabels(t *testing.T) {
 		}
 	})
 
+	t.Run("missing zyp.kind errors", func(t *testing.T) {
+		for name, labels := range map[string]map[string]string{
+			"label absent": {"zyp.enable": "true"},
+			"label empty":  {"zyp.enable": "true", "zyp.kind": ""},
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, ok, err := parseLabels("test-container", testContainerID, labels, nil)
+				if ok {
+					t.Errorf("ok = %v, want false", ok)
+				}
+				want := "container test-container: zyp.kind label is not set"
+				if err == nil || err.Error() != want {
+					t.Errorf("err = %v, want %q", err, want)
+				}
+			})
+		}
+	})
+
 	t.Run("sqlite", func(t *testing.T) {
 		tests := []struct {
 			name       string

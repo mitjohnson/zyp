@@ -24,6 +24,6 @@ var backupCmd = &cobra.Command{
 
 		runErrs := app.Run(ctx, cfg, providers)
 
-		return errors.Join(providerErrs, runErrs)
+		return app.Reported("backup", errors.Join(providerErrs, runErrs))
 	},
 }

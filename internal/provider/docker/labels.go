@@ -36,10 +36,15 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 		name = containerName
 	}
 
-	kind := target.Kind(labels["zyp.kind"])
+	rawKind := labels["zyp.kind"]
+	if rawKind == "" {
+		return target.Target{}, false, fmt.Errorf("container %s: zyp.kind label is not set", containerName)
+	}
+
+	kind := target.Kind(rawKind)
 	resolve, ok := kindResolvers[kind]
 	if !ok {
-		return target.Target{}, false, fmt.Errorf("container %s: unsupported kind %s", containerName, labels["zyp.kind"])
+		return target.Target{}, false, fmt.Errorf("container %s: unsupported kind %s", containerName, rawKind)
 	}
 
 	source, err := resolve(containerName, labels, mounts)

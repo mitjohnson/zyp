@@ -31,6 +31,6 @@ var discoverCmd = &cobra.Command{
 
 		fmt.Println(string(data))
 
-		return errors.Join(providerErrs, discoveredErrs)
+		return app.Reported("discover", errors.Join(providerErrs, discoveredErrs))
 	},
 }

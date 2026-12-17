@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"zyp/internal/provider"
@@ -78,7 +77,6 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		target, ok, err := parseLabels(name, c.ID, c.Labels, c.Mounts)
 
 		if err != nil {
-			slog.Warn("skipping containers with invalid labels", "container", name, "error", err)
 			errs = append(errs, err)
 			continue
 		}

@@ -143,7 +143,7 @@ func TestDockerProvider(t *testing.T) {
 			wantErr: true,
 			wantErrMsgs: []string{
 				"container my-container: unsupported kind invalid-kind",
-				"container my-container-2: unsupported kind",
+				"container my-container-2: zyp.kind label is not set",
 			},
 		},
 		{
@@ -186,7 +186,7 @@ func TestDockerProvider(t *testing.T) {
 				},
 			},
 			wantErr:     true,
-			wantErrMsgs: []string{"container my-container-3: unsupported kind"},
+			wantErrMsgs: []string{"container my-container-3: zyp.kind label is not set"},
 		},
 	}
 

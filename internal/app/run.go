@@ -33,9 +33,9 @@ func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) (map
 
 	for _, p := range providers {
 		targets, err := p.Discover(ctx)
-		if err != nil {
-			slog.Error("provider discovery failed", "provider", p.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("discover %s: %w", p.Name(), err))
+		for _, e := range flattenErrors(err) {
+			slog.Error("discovery failed", "provider", p.Name(), "error", e)
+			errs = append(errs, fmt.Errorf("discover %s: %w", p.Name(), e))
 		}
 		results[p.Name()] = targets
 	}
@@ -133,6 +133,7 @@ func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg c
 func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) error {
 	wd, err := workdir.Open(defaultWorkDirPath())
 	if err != nil {
+		slog.Error("failed to acquire work dir", "error", err)
 		return fmt.Errorf("acquire work dir: %w", err)
 	}
 	defer func() {
