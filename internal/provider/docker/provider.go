@@ -16,8 +16,6 @@ import (
 
 type Provider struct {
 	cli Client
-	// Target name -> Container ID
-	containers map[string]string
 }
 
 func init() {
@@ -51,7 +49,7 @@ func NewProvider(ctx context.Context, raw yaml.Node) (provider.Provider, bool, e
 		return nil, true, fmt.Errorf("create docker client: %w", err)
 	}
 
-	p := &Provider{cli: cli, containers: map[string]string{}}
+	p := &Provider{cli: cli}
 
 	if err := p.HealthCheck(ctx); err != nil {
 		return nil, true, fmt.Errorf("docker health check failed: %w", err)
@@ -65,10 +63,6 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 	containers, listErr := p.cli.ContainerList(ctx, container.ListOptions{})
 	if listErr != nil {
 		return nil, fmt.Errorf("list containers: %w", listErr)
-	}
-
-	if p.containers == nil {
-		p.containers = map[string]string{}
 	}
 
 	byName := make(map[string]string, len(containers))
@@ -90,7 +84,6 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		}
 
 		if ok {
-			p.containers[target.Name] = target.Meta["docker.containerID"]
 			targets = append(targets, target)
 		}
 	}
