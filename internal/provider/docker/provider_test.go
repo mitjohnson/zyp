@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"zyp/internal/target"
 
@@ -50,6 +51,7 @@ func TestDockerProvider(t *testing.T) {
 		listErr     error
 		wantTargets []target.Target
 		wantErr     bool
+		wantErrMsgs []string
 	}{
 		{
 			name:       "no containers",
@@ -138,7 +140,36 @@ func TestDockerProvider(t *testing.T) {
 					Meta:   map[string]string{"docker.containerID": "1122334455"},
 				},
 			},
-			wantErr: false,
+			wantErr: true,
+			wantErrMsgs: []string{
+				"container my-container: unsupported kind invalid-kind",
+				"container my-container-2: zyp.kind label is not set",
+			},
+		},
+		{
+			name: "typo'd labels don't stop valid containers",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/typo"},
+					ID:     "1234567890",
+					Labels: map[string]string{"zyp.enabled": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+				{
+					Names:  []string{"/valid"},
+					ID:     "0987654321",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+			},
+			wantTargets: []target.Target{
+				{
+					Name:   "valid",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
+					Meta:   map[string]string{"docker.containerID": "0987654321"},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{"container typo: unknown label(s) zyp.enabled"},
 		},
 		{
 			name: "multiple valid kinds",
@@ -179,7 +210,8 @@ func TestDockerProvider(t *testing.T) {
 					Meta:   map[string]string{"docker.containerID": "0987654321"},
 				},
 			},
-			wantErr: false,
+			wantErr:     true,
+			wantErrMsgs: []string{"container my-container-3: zyp.kind label is not set"},
 		},
 	}
 
@@ -195,7 +227,13 @@ func TestDockerProvider(t *testing.T) {
 			got, err := p.Discover(context.Background())
 
 			if (err != nil) != test.wantErr {
-				t.Errorf("Discover() returned error: %v", err)
+				t.Errorf("Discover() error = %v, wantErr %v", err, test.wantErr)
+			}
+
+			for _, msg := range test.wantErrMsgs {
+				if err == nil || !strings.Contains(err.Error(), msg) {
+					t.Errorf("Discover() error = %v, want it to contain %q", err, msg)
+				}
 			}
 
 			if !reflect.DeepEqual(got, test.wantTargets) {
