@@ -1,6 +1,11 @@
 # default repo must be an existing repo
 defaultRepository: default_repo
 
+# Optional limit for a whole run (discover, collect and back up).
+# When it runs out, zyp stops the running tools, removes its scratch files
+# and exits 1. Defaults to 6h.
+timeout: 6h
+
 repositories:
   rclone-example:
     # Example setup for encrypted backup to b2 w/ rclone.

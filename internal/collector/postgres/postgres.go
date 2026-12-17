@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"zyp/internal/collector"
+	"zyp/internal/proc"
 	"zyp/internal/provider"
 	"zyp/internal/target"
 	"zyp/internal/workdir"
@@ -148,8 +149,7 @@ func collectViaHostPgDump(ctx context.Context, uri, dest, restrictKey string) er
 		return fmt.Errorf("pg_dump binary not found in $PATH: %w", err)
 	}
 
-	//nolint:gosec // args are fixed flags plus the dest path, the target's own configured URI, and an operator-chosen restrict key
-	cmd := exec.CommandContext(ctx, pgDumpPath, buildHostPgDumpArgs(uri, dest, restrictKey)...)
+	cmd := proc.Command(ctx, pgDumpPath, buildHostPgDumpArgs(uri, dest, restrictKey)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

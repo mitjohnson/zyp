@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestValidate(t *testing.T) {
@@ -125,6 +126,44 @@ repositories:
 		}
 		if repo.Remote != "b2:my-bucket:prod" {
 			t.Errorf("Remote = %q, want %q", repo.Remote, "b2:my-bucket:prod")
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			line    string
+			want    time.Duration
+			wantErr bool
+		}{
+			{name: "defaults to 6h when unset", line: "", want: DefaultTimeout},
+			{name: "parses a duration", line: "timeout: 90m", want: 90 * time.Minute},
+			{name: "0 means the default", line: "timeout: 0s", want: DefaultTimeout},
+			{name: "negative is rejected", line: "timeout: -1h", wantErr: true},
+			{name: "not a duration is rejected", line: "timeout: soon", wantErr: true},
+		}
+
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "zyp.yaml")
+				body := test.line + `
+repositories:
+  prod:
+    engine: restic
+    remote: /srv/backups
+`
+				if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+					t.Fatalf("write config: %v", err)
+				}
+
+				conf, err := Load(path)
+				if (err != nil) != test.wantErr {
+					t.Fatalf("Load() error = %v, wantErr %v", err, test.wantErr)
+				}
+				if !test.wantErr && conf.Timeout != test.want {
+					t.Errorf("Timeout = %s, want %s", conf.Timeout, test.want)
+				}
+			})
 		}
 	})
 

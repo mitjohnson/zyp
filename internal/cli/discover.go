@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +21,14 @@ var discoverCmd = &cobra.Command{
 			return fmt.Errorf("load config: %w", err)
 		}
 
-		ctx := cmd.Context()
+		ctx, cancel := withRunTimeout(cmd, cfg)
+		defer cancel()
+
 		providers, providerErrs := app.BuildProviders(ctx, cfg)
 		discovered, discoveredErrs := app.DiscoverAllTargets(ctx, providers)
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 
 		data, err := json.MarshalIndent(discovered, "", "  ")
 		if err != nil {

@@ -1,6 +1,37 @@
 package app
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"syscall"
+)
+
+type InterruptedError struct {
+	Signal os.Signal
+}
+
+func (e *InterruptedError) Error() string {
+	return fmt.Sprintf("interrupted by %s", signalName(e.Signal))
+}
+
+// ExitCode follows the shell convention of 128 + signal number
+func (e *InterruptedError) ExitCode() int {
+	if sig, ok := e.Signal.(syscall.Signal); ok {
+		return 128 + int(sig)
+	}
+	return 1
+}
+
+func signalName(sig os.Signal) string {
+	switch sig {
+	case syscall.SIGINT:
+		return "SIGINT"
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	default:
+		return sig.String()
+	}
+}
 
 type ReportedError struct {
 	Command string

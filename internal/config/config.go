@@ -3,11 +3,15 @@ package config
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
+const DefaultTimeout = 6 * time.Hour
+
 type Config struct {
+	Timeout           time.Duration         `yaml:"timeout"`
 	DefaultRepository string                `yaml:"defaultRepository"`
 	Repositories      map[string]Repository `yaml:"repositories"`
 	Providers         map[string]yaml.Node  `yaml:"providers"`
@@ -32,6 +36,10 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 
+	if conf.Timeout == 0 {
+		conf.Timeout = DefaultTimeout
+	}
+
 	if err := Validate(conf); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -40,6 +48,10 @@ func Load(path string) (Config, error) {
 }
 
 func Validate(conf Config) error {
+	if conf.Timeout < 0 {
+		return fmt.Errorf("timeout must be positive, got %s", conf.Timeout)
+	}
+
 	if len(conf.Repositories) == 0 {
 		return fmt.Errorf("no repositories defined in configuration")
 	}

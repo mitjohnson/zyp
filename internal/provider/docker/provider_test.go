@@ -28,6 +28,7 @@ type fakeContainerLister struct {
 	createErr    error
 	attachErr    error
 	inspectErr   error
+	execHang     bool
 }
 
 func (f *fakeContainerLister) ContainerList(_ context.Context, _ container.ListOptions) ([]container.Summary, error) {
@@ -51,6 +52,11 @@ func (f *fakeContainerLister) ContainerExecCreate(_ context.Context, _ string, _
 func (f *fakeContainerLister) ContainerExecAttach(_ context.Context, _ string, _ container.ExecAttachOptions) (types.HijackedResponse, error) {
 	if f.attachErr != nil {
 		return types.HijackedResponse{}, f.attachErr
+	}
+
+	if f.execHang {
+		client, _ := net.Pipe()
+		return types.HijackedResponse{Conn: client, Reader: bufio.NewReader(client)}, nil
 	}
 
 	var stream bytes.Buffer

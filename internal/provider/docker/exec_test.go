@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExec(t *testing.T) {
@@ -67,5 +68,28 @@ func TestExec(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", stdout.String(), test.wantStdout)
 			}
 		})
+	}
+}
+
+func TestExecStopsWhenCancelled(t *testing.T) {
+	errStop := errors.New("stop requested")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	time.AfterFunc(50*time.Millisecond, func() { cancel(errStop) })
+
+	p := &Provider{cli: &fakeContainerLister{execHang: true}}
+
+	done := make(chan error, 1)
+	go func() {
+		var stdout strings.Builder
+		done <- p.Exec(ctx, "container-id", []string{"pg_dump", "db"}, nil, &stdout)
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errStop) {
+			t.Errorf("Exec() error = %v, want it to wrap the cancellation cause %v", err, errStop)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Exec() didn't return after its context was cancelled")
 	}
 }
