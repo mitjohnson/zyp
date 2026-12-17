@@ -27,9 +27,28 @@ func (p *Provider) Exec(ctx context.Context, containerID string, cmd []string, e
 	}
 	defer resp.Close()
 
+	// The attached connection isn't tied to ctx, so close it on cancellation
+	// to unblock StdCopy. Docker doesn't kill the exec'd process when we
+	// disconnect; it stops on its next write to the closed stream.
+	copyDone := make(chan struct{})
+	defer close(copyDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			resp.Close()
+		case <-copyDone:
+		}
+	}()
+
 	var stderrBuf bytes.Buffer
 	if _, copyErr := stdcopy.StdCopy(stdout, &stderrBuf, resp.Reader); copyErr != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("exec cancelled: %w", context.Cause(ctx))
+		}
 		return fmt.Errorf("read exec output: %w", copyErr)
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("exec cancelled: %w", context.Cause(ctx))
 	}
 
 	inspect, inspectErr := p.cli.ContainerExecInspect(ctx, created.ID)

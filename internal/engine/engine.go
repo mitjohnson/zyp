@@ -8,11 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"sync"
 
 	"zyp/internal/collector"
 	"zyp/internal/config"
+	"zyp/internal/proc"
 )
 
 type Runner struct {
@@ -44,11 +44,10 @@ func RunCommand(ctx context.Context, r Runner, args []string) error {
 		return fmt.Errorf("binary not found in $PATH")
 	}
 
-	//nolint:gosec
 	// Bin path is generated from implementatons init cycle
 	// args are either hardcoded or non-externally generated file locations.
 	// risks are limited to general $PATH risks.
-	cmd := exec.CommandContext(ctx, r.BinPath, args...)
+	cmd := proc.Command(ctx, r.BinPath, args...)
 
 	cmd.Env = os.Environ()
 	for key, value := range r.Env {

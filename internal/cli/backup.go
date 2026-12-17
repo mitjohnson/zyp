@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -19,11 +20,15 @@ var backupCmd = &cobra.Command{
 			return fmt.Errorf("load config: %w", err)
 		}
 
-		ctx := cmd.Context()
-		providers, providerErrs := app.BuildProviders(ctx, cfg)
+		ctx, cancel := withRunTimeout(cmd, cfg)
+		defer cancel()
 
+		providers, providerErrs := app.BuildProviders(ctx, cfg)
 		runErrs := app.Run(ctx, cfg, providers)
 
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return app.Reported("backup", errors.Join(providerErrs, runErrs))
 	},
 }

@@ -26,6 +26,9 @@ func BuildProviders(ctx context.Context, cfg config.Config) ([]provider.Provider
 		}
 
 		p, enabled, err := constructor(ctx, rawCfg)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			slog.Error("provider unavailable, skipping", "provider", name, "error", err)
 			errs = append(errs, fmt.Errorf("providers: provider unavailable %s: %w", name, err))

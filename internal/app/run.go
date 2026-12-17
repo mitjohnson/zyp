@@ -32,7 +32,13 @@ func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) (map
 	var errs []error
 
 	for _, p := range providers {
+		if ctx.Err() != nil {
+			break
+		}
 		targets, err := p.Discover(ctx)
+		if ctx.Err() != nil {
+			break
+		}
 		for _, e := range flattenErrors(err) {
 			slog.Error("discovery failed", "provider", p.Name(), "error", e)
 			errs = append(errs, fmt.Errorf("discover %s: %w", p.Name(), e))
@@ -47,6 +53,10 @@ func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.Work
 	var errs []error
 
 	for _, t := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+
 		constructor, ok := collector.Registered()[t.Kind]
 		if !ok {
 			slog.Error("no collector for target kind, skipping", "target", t.Name, "kind", t.Kind)
@@ -58,6 +68,9 @@ func collectDumps(ctx context.Context, targets []target.Target, wd *workdir.Work
 
 		dump, err := coll.Collect(ctx, t, wd)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			slog.Error("failed to collect target", "target", t.Name, "error", err)
 			errs = append(errs, fmt.Errorf("collect %s: %w", t.Name, err))
 			continue
@@ -96,6 +109,10 @@ func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg c
 	g.SetLimit(maxConcurrentRepositoryBackups)
 
 	for name, dumps := range groups {
+		if ctx.Err() != nil {
+			break
+		}
+
 		repo, ok := cfg.Repositories[name]
 		if !ok {
 			slog.Error("unknown repository, skipping", "repository", name)
@@ -117,6 +134,9 @@ func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg c
 		eng := constructor(repo)
 		g.Go(func() error {
 			if err := eng.Backup(ctx, dumps); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				slog.Error("backup failed", "repository", name, "error", err)
 				errMutex.Lock()
 				errs = append(errs, fmt.Errorf("backup to %s: %w", name, err))
@@ -150,6 +170,9 @@ func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) 
 	}
 
 	dumps, collectErrs := collectDumps(ctx, targets, wd, providers)
+	if ctx.Err() != nil {
+		return errors.Join(context.Cause(ctx), discoverErrs, collectErrs)
+	}
 
 	if len(dumps) == 0 {
 		slog.Info("nothing to back up")
@@ -157,6 +180,9 @@ func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) 
 	}
 
 	backupErrs := backupGroups(ctx, groupByRepository(dumps, cfg), cfg)
+	if ctx.Err() != nil {
+		return errors.Join(context.Cause(ctx), discoverErrs, collectErrs, backupErrs)
+	}
 
 	return errors.Join(discoverErrs, collectErrs, backupErrs)
 }
