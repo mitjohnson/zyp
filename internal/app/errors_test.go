@@ -23,12 +23,12 @@ func TestReported(t *testing.T) {
 		{
 			name:    "single error",
 			err:     errA,
-			wantMsg: "backup finished with 1 error (logged above)",
+			wantMsg: "backup finished with 1 error",
 		},
 		{
 			name:    "nested joins are counted per error",
 			err:     errors.Join(errA, errors.Join(errB, fmt.Errorf("wrapped: %w", errC)), nil),
-			wantMsg: "backup finished with 3 errors (logged above)",
+			wantMsg: "backup finished with 3 errors",
 		},
 	}
 

@@ -22,7 +22,7 @@ func (e *ReportedError) Error() string {
 	if e.Count == 1 {
 		noun = "error"
 	}
-	return fmt.Sprintf("%s finished with %d %s (logged above)", e.Command, e.Count, noun)
+	return fmt.Sprintf("%s finished with %d %s", e.Command, e.Count, noun)
 }
 
 func (e *ReportedError) Unwrap() error { return e.Err }

@@ -2,6 +2,7 @@ package docker
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"zyp/internal/target"
@@ -50,6 +51,22 @@ func TestParseLabels(t *testing.T) {
 					t.Errorf("err = %v, want %q", err, want)
 				}
 			})
+		}
+	})
+
+	t.Run("whitespace-only zyp.kind errors as unsupported", func(t *testing.T) {
+		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{
+			"zyp.enable": "true",
+			"zyp.kind":   " ",
+		}, nil)
+		if ok {
+			t.Errorf("ok = %v, want false", ok)
+		}
+		if err == nil {
+			t.Fatal("err = nil, want an error")
+		}
+		if !strings.Contains(err.Error(), "unsupported") {
+			t.Errorf("err = %v, want it to mention unsupported kind", err)
 		}
 	})
 
@@ -122,6 +139,10 @@ func TestParseLabels(t *testing.T) {
 				name:       "zyp.compress=yes errors",
 				labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": pgURI, "zyp.compress": "yes"},
 				wantErrMsg: `container test-container: zyp.compress must be true or false, got "yes"`,
+			},
+			{
+				name:   "explicitly disabled container is skipped even with malformed zyp.compress",
+				labels: map[string]string{"zyp.enable": "false", "zyp.kind": "postgres", "zyp.pg-uri": pgURI, "zyp.compress": "yes"},
 			},
 			{
 				name:       "zyp.compress=1 enables compression",
