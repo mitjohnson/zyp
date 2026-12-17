@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"zyp/internal/target"
 
@@ -50,6 +51,7 @@ func TestDockerProvider(t *testing.T) {
 		listErr     error
 		wantTargets []target.Target
 		wantErr     bool
+		wantErrMsgs []string
 	}{
 		{
 			name:       "no containers",
@@ -138,7 +140,11 @@ func TestDockerProvider(t *testing.T) {
 					Meta:   map[string]string{"docker.containerID": "1122334455"},
 				},
 			},
-			wantErr: false,
+			wantErr: true,
+			wantErrMsgs: []string{
+				"container my-container: unsupported kind invalid-kind",
+				"container my-container-2: unsupported kind",
+			},
 		},
 		{
 			name: "multiple valid kinds",
@@ -179,7 +185,8 @@ func TestDockerProvider(t *testing.T) {
 					Meta:   map[string]string{"docker.containerID": "0987654321"},
 				},
 			},
-			wantErr: false,
+			wantErr:     true,
+			wantErrMsgs: []string{"container my-container-3: unsupported kind"},
 		},
 	}
 
@@ -195,7 +202,13 @@ func TestDockerProvider(t *testing.T) {
 			got, err := p.Discover(context.Background())
 
 			if (err != nil) != test.wantErr {
-				t.Errorf("Discover() returned error: %v", err)
+				t.Errorf("Discover() error = %v, wantErr %v", err, test.wantErr)
+			}
+
+			for _, msg := range test.wantErrMsgs {
+				if err == nil || !strings.Contains(err.Error(), msg) {
+					t.Errorf("Discover() error = %v, want it to contain %q", err, msg)
+				}
 			}
 
 			if !reflect.DeepEqual(got, test.wantTargets) {

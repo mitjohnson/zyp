@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -61,9 +62,10 @@ func NewProvider(ctx context.Context, raw yaml.Node) (provider.Provider, bool, e
 }
 
 func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
-	containers, err := p.cli.ContainerList(ctx, container.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list containers: %w", err)
+	var errs []error
+	containers, listErr := p.cli.ContainerList(ctx, container.ListOptions{})
+	if listErr != nil {
+		return nil, fmt.Errorf("list containers: %w", listErr)
 	}
 
 	if p.containers == nil {
@@ -77,6 +79,7 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 
 		if err != nil {
 			slog.Warn("skipping containers with invalid labels", "container", name, "error", err)
+			errs = append(errs, err)
 			continue
 		}
 
@@ -86,7 +89,7 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		}
 	}
 
-	return targets, nil
+	return targets, errors.Join(errs...)
 }
 
 func (p *Provider) HealthCheck(ctx context.Context) error {
