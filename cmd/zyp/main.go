@@ -1,13 +1,15 @@
 package main
 
 import (
-	"log"
+	"fmt"
 
+	"os"
 	"zyp/internal/cli"
 )
 
 func main() {
 	if err := cli.Execute(); err != nil {
-		log.Fatal(err)
+		fmt.Fprintln(os.Stderr, "zyp:", err)
+		os.Exit(1)
 	}
 }
