@@ -23,6 +23,7 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
+	rootCmd.Version = resolvedVersion()
 	rootCmd.PersistentFlags().StringVar(&confPath, "config", "zyp.yaml", "Path to the configuration file")
 	rootCmd.AddCommand(backupCmd)
 	rootCmd.AddCommand(discoverCmd)
