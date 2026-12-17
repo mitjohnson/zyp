@@ -19,6 +19,8 @@ import (
 	"zyp/internal/workdir"
 )
 
+const lockWaitTimeout = "5min"
+
 type execProvider interface {
 	Exec(ctx context.Context, containerID string, cmd []string, env []string, stdout io.Writer) error
 }
@@ -52,13 +54,18 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 	// This is mostly useful when using the restic engine.
 	restrictKey := t.Meta["postgres.restrict-key"]
 
+	var execErr error
 	if containerID := t.Meta["docker.containerID"]; containerID != "" {
-		if collectViaFirstExecProvider(ctx, p.providers, t.Name, containerID, uri, dest, restrictKey) {
+		var ok bool
+		if ok, execErr = collectViaFirstExecProvider(ctx, p.providers, t.Name, containerID, uri, dest, restrictKey); ok {
 			return finalize(t, dest)
 		}
 	}
 
 	if err := collectViaHostPgDump(ctx, uri, dest, restrictKey); err != nil {
+		if execErr != nil {
+			return collector.Dump{}, fmt.Errorf("%w; host fallback: %w", execErr, err)
+		}
 		return collector.Dump{}, err
 	}
 
@@ -80,6 +87,7 @@ func buildContainerExecCommand(uri, restrictKey string) (cmd, env []string, err 
 	if user := parsed.User.Username(); user != "" {
 		cmd = append(cmd, "-U", user)
 	}
+	cmd = append(cmd, "--lock-wait-timeout="+lockWaitTimeout)
 	if restrictKey != "" {
 		cmd = append(cmd, "--restrict-key="+restrictKey)
 	}
@@ -119,7 +127,7 @@ func collectViaContainerExec(ctx context.Context, ep execProvider, containerID, 
 	return nil
 }
 
-func collectViaFirstExecProvider(ctx context.Context, providers []provider.Provider, targetName, containerID, uri, dest, restrictKey string) bool {
+func collectViaFirstExecProvider(ctx context.Context, providers []provider.Provider, targetName, containerID, uri, dest, restrictKey string) (bool, error) {
 	for _, prov := range providers {
 		ep, ok := prov.(execProvider)
 		if !ok {
@@ -128,15 +136,15 @@ func collectViaFirstExecProvider(ctx context.Context, providers []provider.Provi
 
 		if err := collectViaContainerExec(ctx, ep, containerID, uri, dest, restrictKey); err != nil {
 			slog.Warn("docker exec pg_dump failed, falling back to host pg_dump", "target", targetName, "error", err)
-			return false
+			return false, err
 		}
-		return true
+		return true, nil
 	}
-	return false
+	return false, nil
 }
 
 func buildHostPgDumpArgs(uri, dest, restrictKey string) []string {
-	args := []string{uri, "-f", dest}
+	args := []string{uri, "-f", dest, "--lock-wait-timeout=" + lockWaitTimeout}
 	if restrictKey != "" {
 		args = append(args, "--restrict-key="+restrictKey)
 	}

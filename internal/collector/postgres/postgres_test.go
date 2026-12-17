@@ -18,10 +18,12 @@ import (
 
 func TestPostgresCollector_Collect(t *testing.T) {
 	tests := []struct {
-		name      string
-		target    target.Target
-		breakPath bool
-		wantErr   bool
+		name            string
+		target          target.Target
+		providers       []provider.Provider
+		breakPath       bool
+		wantErr         bool
+		wantErrContains []string
 	}{
 		{
 			name:    "wrong kind",
@@ -39,6 +41,19 @@ func TestPostgresCollector_Collect(t *testing.T) {
 			target:    target.Target{Name: "test-postgres", Kind: target.KindPostgres, Source: "postgresql://user:pass@localhost/dbname"},
 			breakPath: true,
 			wantErr:   true,
+		},
+		{
+			name: "failed container exec is reported alongside the host fallback error",
+			//nolint:gosec // test
+			target: target.Target{
+				Name: "test-postgres", Kind: target.KindPostgres,
+				Source: "postgresql://user:pass@localhost/dbname",
+				Meta:   map[string]string{"docker.containerID": "container-id"},
+			},
+			providers:       []provider.Provider{fakeExecProvider{err: errors.New("lock timeout")}},
+			breakPath:       true,
+			wantErr:         true,
+			wantErrContains: []string{"lock timeout", "host fallback: pg_dump binary not found"},
 		},
 	}
 
@@ -59,11 +74,16 @@ func TestPostgresCollector_Collect(t *testing.T) {
 				}
 			}()
 
-			collector := &Collector{}
+			collector := &Collector{providers: test.providers}
 			_, err = collector.Collect(context.Background(), test.target, wd)
 
 			if (err != nil) != test.wantErr {
 				t.Errorf("Collect() error = %v, wantErr %v", err, test.wantErr)
+			}
+			for _, want := range test.wantErrContains {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("Collect() error = %v, want it to contain %q", err, want)
+				}
 			}
 		})
 	}
@@ -82,19 +102,19 @@ func TestBuildContainerExecCommand(t *testing.T) {
 		{
 			name:    "user and password produce -U and PGPASSWORD",
 			uri:     "postgresql://myuser:mypass@localhost:5432/mydb",
-			wantCmd: []string{"pg_dump", "-U", "myuser", "mydb"},
+			wantCmd: []string{"pg_dump", "-U", "myuser", "--lock-wait-timeout=5min", "mydb"},
 			wantEnv: []string{"PGPASSWORD=mypass"},
 		},
 		{
 			name:    "no password omits PGPASSWORD",
 			uri:     "postgresql://myuser@localhost:5432/mydb",
-			wantCmd: []string{"pg_dump", "-U", "myuser", "mydb"},
+			wantCmd: []string{"pg_dump", "-U", "myuser", "--lock-wait-timeout=5min", "mydb"},
 			wantEnv: nil,
 		},
 		{
 			name:    "no user omits -U",
 			uri:     "postgresql://localhost:5432/mydb",
-			wantCmd: []string{"pg_dump", "mydb"},
+			wantCmd: []string{"pg_dump", "--lock-wait-timeout=5min", "mydb"},
 			wantEnv: nil,
 		},
 		//nolint:gosec // test
@@ -102,7 +122,7 @@ func TestBuildContainerExecCommand(t *testing.T) {
 			name:        "restrict key is passed through as its own flag",
 			uri:         "postgresql://myuser:mypass@localhost:5432/mydb",
 			restrictKey: "myKey123",
-			wantCmd:     []string{"pg_dump", "-U", "myuser", "--restrict-key=myKey123", "mydb"},
+			wantCmd:     []string{"pg_dump", "-U", "myuser", "--lock-wait-timeout=5min", "--restrict-key=myKey123", "mydb"},
 			wantEnv:     []string{"PGPASSWORD=mypass"},
 		},
 		//nolint:gosec // test
@@ -151,7 +171,7 @@ func TestBuildHostPgDumpArgs(t *testing.T) {
 			name: "no restrict key",
 			uri:  "postgresql://user:pass@localhost/db",
 			dest: "/tmp/dump.sql",
-			want: []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql"},
+			want: []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql", "--lock-wait-timeout=5min"},
 		},
 		//nolint:gosec // test
 		{
@@ -159,7 +179,7 @@ func TestBuildHostPgDumpArgs(t *testing.T) {
 			uri:         "postgresql://user:pass@localhost/db",
 			dest:        "/tmp/dump.sql",
 			restrictKey: "myKey123",
-			want:        []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql", "--restrict-key=myKey123"},
+			want:        []string{"postgresql://user:pass@localhost/db", "-f", "/tmp/dump.sql", "--lock-wait-timeout=5min", "--restrict-key=myKey123"},
 		},
 	}
 
@@ -259,6 +279,7 @@ func TestCollectViaFirstExecProvider(t *testing.T) {
 		name      string
 		providers []provider.Provider
 		wantOK    bool
+		wantErr   bool
 	}{
 		{
 			name:      "no providers falls back",
@@ -279,6 +300,7 @@ func TestCollectViaFirstExecProvider(t *testing.T) {
 			name:      "exec-capable provider erroring falls back rather than failing outright",
 			providers: []provider.Provider{fakeExecProvider{err: errors.New("boom")}},
 			wantOK:    false,
+			wantErr:   true,
 		},
 	}
 
@@ -286,7 +308,7 @@ func TestCollectViaFirstExecProvider(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "dump.sql")
 
-			got := collectViaFirstExecProvider(
+			got, err := collectViaFirstExecProvider(
 				context.Background(), test.providers,
 				"test-target", "container-id",
 				"postgresql://user:pass@ignored/dbname", dest, "",
@@ -294,6 +316,9 @@ func TestCollectViaFirstExecProvider(t *testing.T) {
 
 			if got != test.wantOK {
 				t.Errorf("collectViaFirstExecProvider() = %v, want %v", got, test.wantOK)
+			}
+			if (err != nil) != test.wantErr {
+				t.Errorf("collectViaFirstExecProvider() error = %v, wantErr %v", err, test.wantErr)
 			}
 		})
 	}
@@ -410,7 +435,7 @@ func TestCollectViaHostPgDump(t *testing.T) {
 			if readErr != nil {
 				t.Fatalf("read call log: %v", readErr)
 			}
-			wantArgs := "ARGS:" + strings.Join([]string{uri, "-f", dest, "--restrict-key=myKey123"}, " ")
+			wantArgs := "ARGS:" + strings.Join([]string{uri, "-f", dest, "--lock-wait-timeout=5min", "--restrict-key=myKey123"}, " ")
 			if !strings.Contains(string(logged), wantArgs) {
 				t.Errorf("expected call log to contain %q, got:\n%s", wantArgs, logged)
 			}

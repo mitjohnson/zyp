@@ -113,12 +113,18 @@ volumes:
 | `zyp.compress`        | all        | `true` to gzip the dump before upload. rclone only; restic already compresses.                 |
 | `zyp.pg-uri`          | postgres   | Required. Connection URI, including the database name.                                         |
 | `zyp.pg-restrict-key` | postgres   | Fixed key for `pg_dump --restrict-key` (alphanumeric), so unchanged databases dedupe in restic. |
+| `zyp.pg-container`    | postgres   | Run `pg_dump` in this container instead of the labelled one. See [Shared database containers](#shared-database-containers). |
 | `zyp.file-path`       | sqlite     | Required. Path to the database file **inside the container**. It must be on a mounted volume.  |
 
 zyp is strict about labels, so a typo doesn't silently stop a backup. A
 container with any `zyp.*` label must set `zyp.enable`, and a container with
 an unknown label, or a label that doesn't apply to its kind, is reported as
 an error.
+
+Target names must be unique, because a target's name picks the folder its
+dumps go to. If two containers end up with the same name (through
+`zyp.name`, or a `zyp.name` that matches another container's name), both are
+reported as errors and neither is backed up.
 
 Only running containers are discovered.
 
@@ -131,6 +137,31 @@ Only the user, password and database name are taken from `zyp.pg-uri`, so
 If that fails, zyp runs `pg_dump` on the host with the full URI instead. In
 that case the host and port must be reachable from where zyp runs, and the
 host's `pg_dump` must be at least as new as the server.
+
+### Shared database containers
+
+When several apps share one Postgres container, label each app with its own
+database and point `zyp.pg-container` at the database container. zyp runs
+`pg_dump` in that container, and each dump is named after the app:
+
+```yaml
+services:
+  postgres:
+    image: postgres:18
+    container_name: postgres
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx
+    labels:
+      zyp.enable: "true"
+      zyp.kind: postgres
+      zyp.pg-uri: postgres://paperless:secret@postgres:5432/paperless
+      zyp.pg-container: postgres
+```
+
+The database container must be running, or the target is reported as an
+error. `zyp.pg-uri` is still required: zyp takes the user, password and
+database from it, and uses the full URI for the host-side fallback.
 
 ### How SQLite is read
 

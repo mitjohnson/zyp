@@ -32,7 +32,7 @@ type kindSpec struct {
 var kindSpecs = map[target.Kind]kindSpec{
 	target.KindSQLite:   {resolve: resolveHostPath, labels: []string{"zyp.file-path"}},
 	target.KindFile:     {resolve: resolveHostPath, labels: []string{"zyp.file-path"}},
-	target.KindPostgres: {resolve: resolvePostgres, labels: []string{"zyp.pg-uri", "zyp.pg-restrict-key"}},
+	target.KindPostgres: {resolve: resolvePostgres, labels: []string{"zyp.pg-uri", "zyp.pg-restrict-key", "zyp.pg-container"}},
 }
 
 // isKnownLabel reports whether key is a label zyp understands for any kind.
@@ -62,7 +62,7 @@ func parseBoolLabel(containerName string, labels map[string]string, key string) 
 	return value, true, nil
 }
 
-func parseLabels(containerName, containerID string, labels map[string]string, mounts []container.MountPoint) (target.Target, bool, error) {
+func parseLabels(containerName, containerID string, labels map[string]string, mounts []container.MountPoint, running map[string]string) (target.Target, bool, error) {
 	var keys []string
 	for key := range labels {
 		if strings.HasPrefix(key, labelPrefix) {
@@ -140,6 +140,18 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 			return target.Target{}, false, fmt.Errorf("container %s: zyp.pg-restrict-key must be non-empty and alphanumeric (pg_dump's own requirement)", containerName)
 		}
 		meta["postgres.restrict-key"] = restrictKey
+	}
+
+	if pgContainer, set := labels["zyp.pg-container"]; set {
+		if !safeNamePattern.MatchString(pgContainer) {
+			return target.Target{}, false, fmt.Errorf("container %s: zyp.pg-container %q is not a valid container name", containerName, pgContainer)
+		}
+		id, found := running[pgContainer]
+		if !found {
+			return target.Target{}, false, fmt.Errorf("container %s: zyp.pg-container %q is not a running container", containerName, pgContainer)
+		}
+		meta["docker.containerID"] = id
+		meta["docker.pg-container"] = pgContainer
 	}
 
 	target := target.Target{
