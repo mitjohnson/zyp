@@ -3,6 +3,8 @@ package docker
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"zyp/internal/target"
 
@@ -18,22 +20,81 @@ var (
 
 type kindResolver func(containerName string, labels map[string]string, mounts []container.MountPoint) (source string, err error)
 
-var kindResolvers = map[target.Kind]kindResolver{
-	target.KindSQLite:   resolveHostPath,
-	target.KindFile:     resolveHostPath,
-	target.KindPostgres: resolvePostgres,
+const labelPrefix = "zyp."
+
+var commonLabels = []string{"zyp.enable", "zyp.kind", "zyp.name", "zyp.repository", "zyp.compress"}
+
+type kindSpec struct {
+	resolve kindResolver
+	labels  []string
+}
+
+var kindSpecs = map[target.Kind]kindSpec{
+	target.KindSQLite:   {resolve: resolveHostPath, labels: []string{"zyp.file-path"}},
+	target.KindFile:     {resolve: resolveHostPath, labels: []string{"zyp.file-path"}},
+	target.KindPostgres: {resolve: resolvePostgres, labels: []string{"zyp.pg-uri", "zyp.pg-restrict-key"}},
+}
+
+// isKnownLabel reports whether key is a label zyp understands for any kind.
+func isKnownLabel(key string) bool {
+	if slices.Contains(commonLabels, key) {
+		return true
+	}
+	for _, spec := range kindSpecs {
+		if slices.Contains(spec.labels, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseBoolLabel parses a boolean label with strconv.ParseBool. set is false
+// when the label is absent.
+func parseBoolLabel(containerName string, labels map[string]string, key string) (value, set bool, err error) {
+	raw, set := labels[key]
+	if !set {
+		return false, false, nil
+	}
+	value, err = strconv.ParseBool(raw)
+	if err != nil {
+		return false, true, fmt.Errorf("container %s: %s must be true or false, got %q", containerName, key, raw)
+	}
+	return value, true, nil
 }
 
 func parseLabels(containerName, containerID string, labels map[string]string, mounts []container.MountPoint) (target.Target, bool, error) {
-	if labels["zyp.enable"] != "true" {
+	var keys []string
+	for key := range labels {
+		if strings.HasPrefix(key, labelPrefix) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return target.Target{}, false, nil
+	}
+	slices.Sort(keys)
+
+	enabled, enableSet, enableErr := parseBoolLabel(containerName, labels, "zyp.enable")
+	if enableErr == nil && enableSet && !enabled {
 		return target.Target{}, false, nil
 	}
 
-	repository := labels["zyp.repository"]
-	compress := labels["zyp.compress"] == "true"
-	name := labels["zyp.name"]
-	if name == "" {
-		name = containerName
+	var unknown []string
+	for _, key := range keys {
+		if !isKnownLabel(key) {
+			unknown = append(unknown, key)
+		}
+	}
+
+	if len(unknown) > 0 {
+		return target.Target{}, false, fmt.Errorf("container %s: unknown label(s) %s", containerName, strings.Join(unknown, ", "))
+	}
+
+	if enableErr != nil {
+		return target.Target{}, false, enableErr
+	}
+	if !enableSet {
+		return target.Target{}, false, fmt.Errorf("container %s: has zyp.* labels but zyp.enable is not set", containerName)
 	}
 
 	rawKind := labels["zyp.kind"]
@@ -42,12 +103,29 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 	}
 
 	kind := target.Kind(rawKind)
-	resolve, ok := kindResolvers[kind]
+	spec, ok := kindSpecs[kind]
 	if !ok {
 		return target.Target{}, false, fmt.Errorf("container %s: unsupported kind %s", containerName, rawKind)
 	}
 
-	source, err := resolve(containerName, labels, mounts)
+	for _, key := range keys {
+		if !slices.Contains(commonLabels, key) && !slices.Contains(spec.labels, key) {
+			return target.Target{}, false, fmt.Errorf("container %s: label %s does not apply to kind %s", containerName, key, kind)
+		}
+	}
+
+	compress, _, err := parseBoolLabel(containerName, labels, "zyp.compress")
+	if err != nil {
+		return target.Target{}, false, err
+	}
+
+	repository := labels["zyp.repository"]
+	name := labels["zyp.name"]
+	if name == "" {
+		name = containerName
+	}
+
+	source, err := spec.resolve(containerName, labels, mounts)
 	if err != nil {
 		return target.Target{}, false, err
 	}

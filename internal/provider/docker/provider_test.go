@@ -147,6 +147,31 @@ func TestDockerProvider(t *testing.T) {
 			},
 		},
 		{
+			name: "typo'd labels don't stop valid containers",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/typo"},
+					ID:     "1234567890",
+					Labels: map[string]string{"zyp.enabled": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+				{
+					Names:  []string{"/valid"},
+					ID:     "0987654321",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+			},
+			wantTargets: []target.Target{
+				{
+					Name:   "valid",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
+					Meta:   map[string]string{"docker.containerID": "0987654321"},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{"container typo: unknown label(s) zyp.enabled"},
+		},
+		{
 			name: "multiple valid kinds",
 			containers: []container.Summary{
 				{
