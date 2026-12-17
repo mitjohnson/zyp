@@ -91,12 +91,12 @@ const (
 
 func TestDockerProvider(t *testing.T) {
 	tests := []struct {
-		name        string
-		containers  []container.Summary
-		listErr     error
-		wantTargets []target.Target
-		wantErr     bool
-		wantErrMsgs []string
+		name         string
+		containers   []container.Summary
+		listErr      error
+		wantTargets  []target.Target
+		wantErr      bool
+		wantErrMsgs  []string
 		wantErrCount int
 	}{
 		{
