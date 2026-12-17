@@ -4,40 +4,41 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
-func (p *Provider) Exec(ctx context.Context, containerID string, cmd []string, env []string) (stdout, stderr []byte, err error) {
-	created, err := p.cli.ContainerExecCreate(ctx, containerID, container.ExecOptions{
+func (p *Provider) Exec(ctx context.Context, containerID string, cmd []string, env []string, stdout io.Writer) error {
+	created, createExecErr := p.cli.ContainerExecCreate(ctx, containerID, container.ExecOptions{
 		Cmd:          cmd,
 		Env:          env,
 		AttachStdout: true,
 		AttachStderr: true,
 	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("create exec: %w", err)
+	if createExecErr != nil {
+		return fmt.Errorf("create exec: %w", createExecErr)
 	}
 
-	resp, err := p.cli.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
-	if err != nil {
-		return nil, nil, fmt.Errorf("attach exec: %w", err)
+	resp, attachErr := p.cli.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
+	if attachErr != nil {
+		return fmt.Errorf("attach exec: %w", attachErr)
 	}
 	defer resp.Close()
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdoutBuf, &stderrBuf, resp.Reader); err != nil {
-		return nil, nil, fmt.Errorf("read exec output: %w", err)
+	var stderrBuf bytes.Buffer
+	if _, copyErr := stdcopy.StdCopy(stdout, &stderrBuf, resp.Reader); copyErr != nil {
+		return fmt.Errorf("read exec output: %w", copyErr)
 	}
 
-	inspect, err := p.cli.ContainerExecInspect(ctx, created.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("inspect exec: %w", err)
+	inspect, inspectErr := p.cli.ContainerExecInspect(ctx, created.ID)
+	if inspectErr != nil {
+		return fmt.Errorf("inspect exec: %w", inspectErr)
 	}
 	if inspect.ExitCode != 0 {
-		return nil, nil, fmt.Errorf("exec %v exited %d: %s", cmd, inspect.ExitCode, stderrBuf.String())
+		return fmt.Errorf("exec %v exited %d: %s", cmd, inspect.ExitCode, stderrBuf.String())
 	}
 
-	return stdoutBuf.Bytes(), stderrBuf.Bytes(), nil
+	return nil
 }

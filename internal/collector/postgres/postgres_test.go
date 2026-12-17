@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"zyp/internal/provider"
+	"zyp/internal/provider/docker"
 	"zyp/internal/target"
 	"zyp/internal/workdir"
 )
@@ -177,6 +179,8 @@ func (fakeNonExecProvider) Name() string                                      { 
 func (fakeNonExecProvider) Discover(context.Context) ([]target.Target, error) { return nil, nil }
 func (fakeNonExecProvider) HealthCheck(context.Context) error                 { return nil }
 
+var _ execProvider = (*docker.Provider)(nil)
+
 type fakeExecProvider struct {
 	stdout []byte
 	err    error
@@ -186,8 +190,68 @@ func (fakeExecProvider) Name() string                                      { ret
 func (fakeExecProvider) Discover(context.Context) ([]target.Target, error) { return nil, nil }
 func (fakeExecProvider) HealthCheck(context.Context) error                 { return nil }
 
-func (f fakeExecProvider) Exec(context.Context, string, []string, []string) ([]byte, []byte, error) {
-	return f.stdout, nil, f.err
+func (f fakeExecProvider) Exec(_ context.Context, _ string, _ []string, _ []string, stdout io.Writer) error {
+	if _, err := stdout.Write(f.stdout); err != nil {
+		return err
+	}
+	return f.err
+}
+
+func TestCollectViaContainerExec(t *testing.T) {
+	errBoom := errors.New("boom")
+	//nolint:gosec // test
+	const uri = "postgresql://user:pass@ignored/dbname"
+
+	t.Run("streams the dump into a 0600 file, replacing an older one", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "dump.sql")
+		if err := os.WriteFile(dest, []byte("an older, much longer dump that must not survive"), 0o600); err != nil {
+			t.Fatalf("write old dump: %v", err)
+		}
+
+		ep := fakeExecProvider{stdout: []byte("-- new dump")}
+		if err := collectViaContainerExec(context.Background(), ep, "container-id", uri, dest, ""); err != nil {
+			t.Fatalf("collectViaContainerExec() error = %v", err)
+		}
+
+		got, err := os.ReadFile(dest)
+		if err != nil {
+			t.Fatalf("read dump: %v", err)
+		}
+		if string(got) != "-- new dump" {
+			t.Errorf("dump = %q, want %q", got, "-- new dump")
+		}
+		info, err := os.Stat(dest)
+		if err != nil {
+			t.Fatalf("stat dump: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("dump permissions = %o, want 600", perm)
+		}
+	})
+
+	t.Run("failed exec wraps the error and removes the partial dump", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "dump.sql")
+
+		ep := fakeExecProvider{stdout: []byte("-- half a dump"), err: errBoom}
+		err := collectViaContainerExec(context.Background(), ep, "container-id", uri, dest, "")
+
+		if !errors.Is(err, errBoom) {
+			t.Errorf("collectViaContainerExec() error = %v, want it to wrap %v", err, errBoom)
+		}
+		if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("partial dump still exists (stat error = %v)", statErr)
+		}
+	})
+
+	t.Run("unwritable destination errors before running pg_dump", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "missing-dir", "dump.sql")
+
+		err := collectViaContainerExec(context.Background(), fakeExecProvider{}, "container-id", uri, dest, "")
+
+		if err == nil || !strings.Contains(err.Error(), "create dump file") {
+			t.Errorf("collectViaContainerExec() error = %v, want a create dump file error", err)
+		}
+	})
 }
 
 func TestCollectViaFirstExecProvider(t *testing.T) {

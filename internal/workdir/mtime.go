@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"time"
 )
@@ -29,13 +31,22 @@ func MirrorSourceMTime(dest, source string) error {
 // useful for sources that are not file-backed, where we want to preserve the same mtime for unchanged content.
 func StampContentMTime(dest string) error {
 	//nolint:gosec // dest is derived from the workdir, not external input
-	data, err := os.ReadFile(dest)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", dest, err)
+	file, fileOpenErr := os.Open(dest)
+	if fileOpenErr != nil {
+		return fmt.Errorf("read %s: %w", dest, fileOpenErr)
+	}
+	defer func() {
+		if fileCloseErr := file.Close(); fileCloseErr != nil {
+			slog.Warn("failed to close file", "path", dest, "err", fileCloseErr)
+		}
+	}()
+
+	hash := sha256.New()
+	if _, hashErr := io.Copy(hash, file); hashErr != nil {
+		return fmt.Errorf("hash %s: %w", dest, hashErr)
 	}
 
-	sum := sha256.Sum256(data)
-	mtime := time.Unix(int64(binary.BigEndian.Uint32(sum[:4])), 0)
+	mtime := time.Unix(int64(binary.BigEndian.Uint32(hash.Sum(nil))), 0)
 
 	if err := os.Chtimes(dest, mtime, mtime); err != nil {
 		return fmt.Errorf("stamp content mtime for %s: %w", dest, err)
