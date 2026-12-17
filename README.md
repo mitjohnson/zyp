@@ -1,0 +1,280 @@
+# zyp
+
+zyp backs up the databases behind your containers. Add a few labels to a
+container, and zyp finds it, makes a consistent dump, and hands that dump
+to [restic](https://restic.net) or [rclone](https://rclone.org) for storage.
+
+```
+discover  ->  collect  ->  back up
+(docker      (pg_dump,     (restic / rclone,
+ labels)      VACUUM INTO)  one or more repositories)
+```
+
+- **Labels, not lists.** Backup settings live on the container they belong
+  to, so a new service is backed up as soon as it is labelled.
+- **Consistent dumps.** Postgres is dumped with `pg_dump`. SQLite is copied
+  with `VACUUM INTO`, so it is safe while the app is writing.
+- **Cheap with restic.** Unchanged dumps keep the same mtime from run to run,
+  so restic doesn't rehash or re-upload them.
+- **Safe to interrupt.** A timeout or Ctrl-C stops the running tools, removes
+  scratch files and exits with a meaningful code.
+
+## Supported sources
+
+| Kind       | How it is collected                                                                 |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `postgres` | `pg_dump` run inside the database container, falling back to `pg_dump` on the host  |
+| `sqlite`   | Read-only `VACUUM INTO` a scratch copy, read from the volume's path on the host     |
+
+Containers are discovered through the Docker API. Podman works through its
+Docker-compatible socket.
+
+## Install
+
+Download an archive for your platform from
+[Releases](https://github.com/mitjohnson/zyp/releases), and check it against
+`checksums.txt`:
+
+```sh
+tar -xzf zyp_*_linux_amd64.tar.gz
+sudo install zyp /usr/local/bin/
+zyp --version
+```
+
+Or build from source (Go 1.26+):
+
+```sh
+git clone https://github.com/mitjohnson/zyp && cd zyp
+go build -o zyp ./cmd/zyp
+```
+
+zyp runs these tools, which must be on your `$PATH`:
+
+- `restic` and/or `rclone`, for the engines you use
+- `pg_dump`, only if you want the host-side fallback for Postgres
+
+## Quick start
+
+1. Copy [`zyp.example.yaml`](zyp.example.yaml) to `zyp.yaml` and set up a
+   repository. It holds secrets, so `chmod 600 zyp.yaml`.
+2. If you use restic, create the repository first:
+   `restic -r <remote> init`.
+3. Label your containers (see below).
+4. Check what zyp sees, without dumping or uploading anything:
+
+   ```sh
+   zyp discover
+   ```
+
+5. Run a backup:
+
+   ```sh
+   zyp backup
+   ```
+
+## Labelling containers
+
+```yaml
+# compose.yaml
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: app
+    labels:
+      zyp.enable: "true"
+      zyp.kind: postgres
+      zyp.name: app-db
+      zyp.pg-uri: postgres://app:secret@localhost:5432/app
+
+  app:
+    image: example/app
+    volumes:
+      - app-data:/data
+    labels:
+      zyp.enable: "true"
+      zyp.kind: sqlite
+      zyp.file-path: /data/app.db
+      zyp.repository: offsite
+      zyp.compress: "true"
+
+volumes:
+  app-data:
+```
+
+| Label                 | Applies to | Description                                                                                    |
+| --------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
+| `zyp.enable`          | all        | Required. `true` to back up this container; `false` to skip it.                                |
+| `zyp.kind`            | all        | Required. `postgres` or `sqlite`.                                                              |
+| `zyp.name`            | all        | Name used for the dump. Defaults to the container name. Letters, digits, `.`, `_`, `-`.        |
+| `zyp.repository`      | all        | Which repository to send it to. Defaults to `defaultRepository`.                               |
+| `zyp.compress`        | all        | `true` to gzip the dump before upload. rclone only; restic already compresses.                 |
+| `zyp.pg-uri`          | postgres   | Required. Connection URI, including the database name.                                         |
+| `zyp.pg-restrict-key` | postgres   | Fixed key for `pg_dump --restrict-key` (alphanumeric), so unchanged databases dedupe in restic. |
+| `zyp.file-path`       | sqlite     | Required. Path to the database file **inside the container**. It must be on a mounted volume.  |
+
+zyp is strict about labels, so a typo doesn't silently stop a backup. A
+container with any `zyp.*` label must set `zyp.enable`, and a container with
+an unknown label, or a label that doesn't apply to its kind, is reported as
+an error.
+
+Only running containers are discovered.
+
+### How Postgres is dumped
+
+zyp first runs `pg_dump` inside the database container with `docker exec`.
+Only the user, password and database name are taken from `zyp.pg-uri`, so
+`localhost` is fine there, and the dump always matches the server's version.
+
+If that fails, zyp runs `pg_dump` on the host with the full URI instead. In
+that case the host and port must be reachable from where zyp runs, and the
+host's `pg_dump` must be at least as new as the server.
+
+### How SQLite is read
+
+zyp converts `zyp.file-path` into the volume's path on the host and opens
+the database read-only from there. zyp therefore needs read access to Docker's
+volume storage (for example `/var/lib/docker/volumes`), which usually means
+running it as root.
+
+## Configuration
+
+zyp reads `zyp.yaml` from the current directory, or the path given with
+`--config`. See [`zyp.example.yaml`](zyp.example.yaml) for a full example.
+
+```yaml
+# Repository for targets without a zyp.repository label.
+defaultRepository: local
+
+# Limit for a whole run (discover, collect and back up). Defaults to 6h.
+timeout: 6h
+
+repositories:
+  local:
+    engine: restic
+    remote: /srv/backups/restic
+    env:
+      RESTIC_PASSWORD: <password>
+
+  offsite:
+    engine: rclone
+    remote: 'crypt:'
+    env:
+      RCLONE_CONFIG_CRYPT_TYPE: crypt
+      # ...
+
+providers:
+  docker:
+    enabled: true
+    # Optional. Defaults to DOCKER_HOST, then the standard socket.
+    # socket: unix:///run/user/1000/podman/podman.sock
+```
+
+| Key                 | Description                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `defaultRepository` | Repository for targets that don't name one. Must be defined in `repositories`.     |
+| `timeout`           | Go duration (`90m`, `6h`) for the whole run. Defaults to `6h`.                      |
+| `repositories.<n>`  | `engine` (`restic` or `rclone`), `remote`, and `env` passed to that engine.        |
+| `providers.docker`  | `enabled`, and an optional `socket`.                                                |
+
+Each repository's `env` is set only for that repository's restic or rclone
+process, so credentials for one remote are never visible to another. Use it
+for anything the engine reads from the environment, such as
+`RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` or `RCLONE_CONFIG_*`.
+
+### Engines
+
+**restic** runs one `restic backup` per repository with all of that
+repository's dumps, so each run is a snapshot with full history. Retention is
+up to you, e.g. `restic forget --keep-daily 7 --keep-weekly 4 --prune`.
+
+**rclone** copies each dump to `<remote>/<name>/`. It keeps **only the latest
+copy**: each run overwrites the last one. Use restic, or versioning on the
+storage side (such as B2 lifecycle rules), if you need history.
+
+## Commands
+
+```
+zyp backup     Discover, collect, and back up everything configured
+zyp discover   Show what would be backed up, as JSON
+zyp --version
+```
+
+Global flag: `--config <path>` (default `zyp.yaml`).
+
+A failure in one target doesn't stop the others: zyp logs it, carries on, and
+exits non-zero at the end.
+
+| Exit code | Meaning                                                    |
+| --------- | ---------------------------------------------------------- |
+| `0`       | Everything succeeded                                       |
+| `1`       | At least one error, a bad config, or the run timed out     |
+| `130`     | Interrupted by SIGINT (Ctrl-C)                             |
+| `143`     | Stopped by SIGTERM                                         |
+
+On SIGINT or SIGTERM, zyp stops the running tools and removes its scratch
+files. Send the signal a second time to force quit.
+
+## Scheduling
+
+zyp runs once and exits, so schedule it with cron or a systemd timer:
+
+```ini
+# /etc/systemd/system/zyp.service
+[Unit]
+Description=zyp backup
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/etc/zyp
+ExecStart=/usr/local/bin/zyp backup
+```
+
+```ini
+# /etc/systemd/system/zyp.timer
+[Unit]
+Description=Run zyp nightly
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+sudo systemctl enable --now zyp.timer
+```
+
+Only one run can happen at a time: zyp takes a lock on its scratch directory,
+`~/.cache/zyp`, and a second run exits with an error while the first is
+going. Make sure that directory has room for your largest dumps.
+
+## Development
+
+```sh
+go build ./...
+go vet ./...
+go test -race ./...
+```
+
+Releases are built by [GoReleaser](https://goreleaser.com) when a `v*` tag is
+pushed:
+
+```sh
+git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
+```
+
+To try a release build locally without publishing:
+`goreleaser release --snapshot --clean`.
+
+## License
+
+[BSD 3-Clause](LICENSE)
+
