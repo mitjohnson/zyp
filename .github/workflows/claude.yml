@@ -49,8 +49,11 @@ jobs:
           # Optional: Give a custom prompt to Claude. If this is not specified, Claude will perform the instructions specified in the comment that tagged it.
           # prompt: 'Update the pull request description to include a summary of changes.'
 
-          # Optional: Add claude_args to customize behavior and configuration
+          # Inline review comments: the action only installs its inline-comment
+          # tool when it's listed here. The appended prompt sets review style.
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
-          # claude_args: '--allowed-tools Bash(gh pr *)'
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment"
+            --append-system-prompt "When asked to review a pull request: put every finding about specific lines in an inline comment on those lines, using mcp__github_inline_comment__create_inline_comment with confirmed: true. When the fix is small, include a GitHub suggestion block that is a complete drop-in replacement for exactly the commented lines. Keep the summary comment to 5 bullets or fewer, most important first. Don't restate the diff, don't praise, and skip findings you aren't confident about."
 
