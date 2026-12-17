@@ -483,12 +483,7 @@ func TestParseLabels(t *testing.T) {
 		//nolint:gosec // test
 		const pgURI = "postgresql://paperless:pass@postgres:5432/paperless"
 		const dbID = "db-container-id"
-		lookup := func(name string) (string, bool) {
-			if name == "postgres" {
-				return dbID, true
-			}
-			return "", false
-		}
+		running := map[string]string{"postgres": dbID}
 
 		tests := []struct {
 			name       string
@@ -550,7 +545,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, lookup)
+				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, running)
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
 				}

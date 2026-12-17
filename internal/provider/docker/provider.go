@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"zyp/internal/provider"
@@ -65,27 +67,43 @@ func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
 		return nil, fmt.Errorf("list containers: %w", listErr)
 	}
 
-	byName := make(map[string]string, len(containers))
+	running := make(map[string]string, len(containers))
 	for _, c := range containers {
-		byName[containerName(c)] = c.ID
-	}
-	lookup := func(name string) (string, bool) {
-		id, ok := byName[name]
-		return id, ok
+		running[containerName(c)] = c.ID
 	}
 
-	var targets []target.Target
-	for _, c := range containers {
-		target, ok, err := parseLabels(containerName(c), c.ID, c.Labels, c.Mounts, lookup)
+	type match struct {
+		target    target.Target
+		container string
+	}
 
+	byTarget := map[string][]match{}
+
+	for _, c := range containers {
+		name := containerName(c)
+		t, ok, err := parseLabels(name, c.ID, c.Labels, c.Mounts, running)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-
 		if ok {
-			targets = append(targets, target)
+			byTarget[t.Name] = append(byTarget[t.Name], match{t, name})
 		}
+	}
+
+	var targets []target.Target
+	for _, name := range slices.Sorted(maps.Keys(byTarget)) {
+		matches := byTarget[name]
+		if len(matches) == 1 {
+			targets = append(targets, matches[0].target)
+			continue
+		}
+		owners := make([]string, len(matches))
+		for i, m := range matches {
+			owners[i] = m.container
+		}
+		slices.Sort(owners)
+		errs = append(errs, fmt.Errorf("target name %q is used by containers %s; skipping all of them", name, strings.Join(owners, ", ")))
 	}
 
 	return targets, errors.Join(errs...)

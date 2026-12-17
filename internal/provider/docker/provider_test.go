@@ -97,6 +97,7 @@ func TestDockerProvider(t *testing.T) {
 		wantTargets []target.Target
 		wantErr     bool
 		wantErrMsgs []string
+		wantErrCount int
 	}{
 		{
 			name:       "no containers",
@@ -231,6 +232,76 @@ func TestDockerProvider(t *testing.T) {
 			},
 		},
 		{
+			name: "duplicate zyp.name skips both containers",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/app-a"},
+					ID:     "a-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "app"},
+				},
+				{
+					Names:  []string{"/app-b"},
+					ID:     "b-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "app"},
+				},
+				{
+					Names:  []string{"/other"},
+					ID:     "other-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+			},
+			wantTargets: []target.Target{
+				{
+					Name:   "other",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
+					Meta:   map[string]string{"docker.containerID": "other-id"},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{`target name "app" is used by containers app-a, app-b; skipping all of them`},
+		},
+		{
+			name: "zyp.name matching another container's default name",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/paperless-old"},
+					ID:     "old-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "paperless"},
+				},
+				{
+					Names:  []string{"/paperless"},
+					ID:     "new-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{`target name "paperless" is used by containers paperless, paperless-old; skipping all of them`},
+		},
+		{
+			name: "three containers sharing a name give one error",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/c"},
+					ID:     "c-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "db"},
+				},
+				{
+					Names:  []string{"/a"},
+					ID:     "a-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "db"},
+				},
+				{
+					Names:  []string{"/b"},
+					ID:     "b-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI, "zyp.name": "db"},
+				},
+			},
+			wantErr:      true,
+			wantErrMsgs:  []string{`target name "db" is used by containers a, b, c; skipping all of them`},
+			wantErrCount: 1,
+		},
+		{
 			name: "typo'd labels don't stop valid containers",
 			containers: []container.Summary{
 				{
@@ -317,6 +388,16 @@ func TestDockerProvider(t *testing.T) {
 			for _, msg := range test.wantErrMsgs {
 				if err == nil || !strings.Contains(err.Error(), msg) {
 					t.Errorf("Discover() error = %v, want it to contain %q", err, msg)
+				}
+			}
+
+			if test.wantErrCount != 0 {
+				var count int
+				if joined, ok := err.(interface{ Unwrap() []error }); ok {
+					count = len(joined.Unwrap())
+				}
+				if count != test.wantErrCount {
+					t.Errorf("Discover() returned %d errors, want %d: %v", count, test.wantErrCount, err)
 				}
 			}
 

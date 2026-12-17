@@ -121,6 +121,11 @@ container with any `zyp.*` label must set `zyp.enable`, and a container with
 an unknown label, or a label that doesn't apply to its kind, is reported as
 an error.
 
+Target names must be unique, because a target's name picks the folder its
+dumps go to. If two containers end up with the same name (through
+`zyp.name`, or a `zyp.name` that matches another container's name), both are
+reported as errors and neither is backed up.
+
 Only running containers are discovered.
 
 ### How Postgres is dumped
