@@ -3,13 +3,14 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"zyp/internal/collector"
@@ -45,7 +46,18 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("postgres source URI is empty")
 	}
 
-	dest, err := wd.Path(t.Name, filepath.Base(t.Source+".sql"))
+	// The dump is named after the database alone. The rest of the URI can
+	// hold a password, and the file name is kept in snapshots and remotes.
+	parsed, err := parseURI(uri)
+	if err != nil {
+		return collector.Dump{}, err
+	}
+	dbName := path.Base(parsed.Path)
+	if dbName == "/" || dbName == "." || dbName == ".." {
+		return collector.Dump{}, fmt.Errorf("postgres uri has no database name")
+	}
+
+	dest, err := wd.Path(t.Name, dbName+".sql")
 	if err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to prepare scratch path: %w", err)
 	}
@@ -72,10 +84,43 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 	return finalize(t, dest)
 }
 
-func buildContainerExecCommand(uri, restrictKey string) (cmd, env []string, err error) {
+func parseURI(uri string) (*url.URL, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse postgres uri: %w", err)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("parse postgres uri: %w", err)
+	}
+
+	query := parsed.Query()
+	if !query.Has("user") && !query.Has("password") {
+		return parsed, nil
+	}
+	user := parsed.User.Username()
+	if query.Has("user") {
+		user = query.Get("user")
+	}
+	password, hasPassword := parsed.User.Password()
+	if query.Has("password") {
+		password, hasPassword = query.Get("password"), true
+	}
+	query.Del("user")
+	query.Del("password")
+	parsed.RawQuery = query.Encode()
+	if hasPassword {
+		parsed.User = url.UserPassword(user, password)
+	} else {
+		parsed.User = url.User(user)
+	}
+	return parsed, nil
+}
+
+func buildContainerExecCommand(uri, restrictKey string) (cmd, env []string, err error) {
+	parsed, err := parseURI(uri)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	dbName := strings.TrimPrefix(parsed.Path, "/")
@@ -143,12 +188,21 @@ func collectViaFirstExecProvider(ctx context.Context, providers []provider.Provi
 	return false, nil
 }
 
-func buildHostPgDumpArgs(uri, dest, restrictKey string) []string {
-	args := []string{uri, "-f", dest, "--lock-wait-timeout=" + lockWaitTimeout}
+func buildHostPgDumpArgs(uri, dest, restrictKey string) (args, env []string, err error) {
+	parsed, err := parseURI(uri)
+	if err != nil {
+		return nil, nil, err
+	}
+	if password, ok := parsed.User.Password(); ok {
+		env = append(env, "PGPASSWORD="+password)
+		parsed.User = url.User(parsed.User.Username())
+	}
+
+	args = []string{parsed.String(), "-f", dest, "--lock-wait-timeout=" + lockWaitTimeout}
 	if restrictKey != "" {
 		args = append(args, "--restrict-key="+restrictKey)
 	}
-	return args
+	return args, env, nil
 }
 
 func collectViaHostPgDump(ctx context.Context, uri, dest, restrictKey string) error {
@@ -157,7 +211,13 @@ func collectViaHostPgDump(ctx context.Context, uri, dest, restrictKey string) er
 		return fmt.Errorf("pg_dump binary not found in $PATH: %w", err)
 	}
 
-	cmd := proc.Command(ctx, pgDumpPath, buildHostPgDumpArgs(uri, dest, restrictKey)...)
+	args, env, err := buildHostPgDumpArgs(uri, dest, restrictKey)
+	if err != nil {
+		return err
+	}
+
+	cmd := proc.Command(ctx, pgDumpPath, args...)
+	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

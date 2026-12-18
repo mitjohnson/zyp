@@ -262,6 +262,69 @@ func TestDockerProvider(t *testing.T) {
 			wantErrMsgs: []string{`target name "app" is used by containers app-a, app-b; skipping all of them`},
 		},
 		{
+			name: "groups become separate targets, and a broken group doesn't drop the others",
+			containers: []container.Summary{
+				{
+					Names: []string{"/app"},
+					ID:    "app-id",
+					Labels: map[string]string{
+						"zyp.enable":       "true",
+						"zyp.db.kind":      "postgres",
+						"zyp.db.pg-uri":    testPgURI,
+						"zyp.cache.kind":   "postgres",
+						"zyp.cache.pg-url": testPgURI,
+					},
+				},
+			},
+			wantTargets: []target.Target{
+				{
+					Name:   "app-db",
+					Kind:   target.KindPostgres,
+					Source: testPgURI,
+					Meta:   map[string]string{"docker.containerID": "app-id", "docker.group": "db"},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{"container app (group cache): unknown label(s) zyp.cache.pg-url"},
+		},
+		{
+			name: "a group's name clashing with another container names the group",
+			containers: []container.Summary{
+				{
+					Names:  []string{"/app"},
+					ID:     "app-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.db.kind": "postgres", "zyp.db.pg-uri": testPgURI},
+				},
+				{
+					Names:  []string{"/app-db"},
+					ID:     "app-db-id",
+					Labels: map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": testPgURI},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{`target name "app-db" is used by containers app (group db), app-db; skipping all of them`},
+		},
+		{
+			name: "two groups of one container with the same name are both skipped",
+			containers: []container.Summary{
+				{
+					Names: []string{"/app"},
+					ID:    "app-id",
+					Labels: map[string]string{
+						"zyp.enable":   "true",
+						"zyp.a.kind":   "postgres",
+						"zyp.a.pg-uri": testPgURI,
+						"zyp.a.name":   "shared",
+						"zyp.b.kind":   "postgres",
+						"zyp.b.pg-uri": testPgURI,
+						"zyp.b.name":   "shared",
+					},
+				},
+			},
+			wantErr:     true,
+			wantErrMsgs: []string{`target name "shared" is used by containers app (group a), app (group b); skipping all of them`},
+		},
+		{
 			name: "zyp.name matching another container's default name",
 			containers: []container.Summary{
 				{

@@ -61,50 +61,53 @@ func NewProvider(ctx context.Context, raw yaml.Node) (provider.Provider, bool, e
 }
 
 func (p *Provider) Discover(ctx context.Context) ([]target.Target, error) {
-	var errs []error
-	containers, listErr := p.cli.ContainerList(ctx, container.ListOptions{})
-	if listErr != nil {
-		return nil, fmt.Errorf("list containers: %w", listErr)
+	containers, err := p.cli.ContainerList(ctx, container.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
 	}
 
+	names := make([]string, len(containers))
 	running := make(map[string]string, len(containers))
-	for _, c := range containers {
-		running[containerName(c)] = c.ID
+	for i, c := range containers {
+		names[i] = c.ID
+		if len(c.Names) > 0 {
+			names[i] = strings.TrimPrefix(c.Names[0], "/")
+		}
+		running[names[i]] = c.ID
 	}
 
-	type match struct {
-		target    target.Target
-		container string
-	}
+	var errs []error
+	var found []target.Target
 
-	byTarget := map[string][]match{}
-
-	for _, c := range containers {
-		name := containerName(c)
-		t, ok, err := parseLabels(name, c.ID, c.Labels, c.Mounts, running)
+	owners := map[string][]string{}
+	for i, c := range containers {
+		parsed, err := parseLabels(names[i], c.ID, c.Labels, c.Mounts, running)
 		if err != nil {
 			errs = append(errs, err)
-			continue
 		}
-		if ok {
-			byTarget[t.Name] = append(byTarget[t.Name], match{t, name})
+		for _, t := range parsed {
+			owner := names[i]
+			if group := t.Meta["docker.group"]; group != "" {
+				owner += " (group " + group + ")"
+			}
+			owners[t.Name] = append(owners[t.Name], owner)
+			found = append(found, t)
 		}
 	}
 
 	var targets []target.Target
-	for _, name := range slices.Sorted(maps.Keys(byTarget)) {
-		matches := byTarget[name]
-		if len(matches) == 1 {
-			targets = append(targets, matches[0].target)
-			continue
+	for _, t := range found {
+		if len(owners[t.Name]) == 1 {
+			targets = append(targets, t)
 		}
-		owners := make([]string, len(matches))
-		for i, m := range matches {
-			owners[i] = m.container
-		}
-		slices.Sort(owners)
-		errs = append(errs, fmt.Errorf("target name %q is used by containers %s; skipping all of them", name, strings.Join(owners, ", ")))
 	}
+	for _, name := range slices.Sorted(maps.Keys(owners)) {
+		if len(owners[name]) > 1 {
+			slices.Sort(owners[name])
+			errs = append(errs, fmt.Errorf("target name %q is used by containers %s; skipping all of them", name, strings.Join(owners[name], ", ")))
+		}
+	}
+	slices.SortFunc(targets, func(a, b target.Target) int { return strings.Compare(a.Name, b.Name) })
 
 	return targets, errors.Join(errs...)
 }
@@ -118,11 +121,4 @@ func (p *Provider) HealthCheck(ctx context.Context) error {
 
 func (p *Provider) Name() string {
 	return "docker"
-}
-
-func containerName(c container.Summary) string {
-	if len(c.Names) == 0 {
-		return c.ID
-	}
-	return strings.TrimPrefix(c.Names[0], "/")
 }

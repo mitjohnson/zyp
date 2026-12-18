@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 
 	"github.com/spf13/cobra"
 
 	"zyp/internal/app"
 	"zyp/internal/config"
+	"zyp/internal/target"
 )
 
 var discoverCmd = &cobra.Command{
@@ -28,6 +30,25 @@ var discoverCmd = &cobra.Command{
 		discovered, discoveredErrs := app.DiscoverAllTargets(ctx, providers)
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
+		}
+
+		// A postgres source is its connection URI, usually with a password
+		// in it: mask that before printing.
+		for _, targets := range discovered {
+			for i, t := range targets {
+				if t.Kind != target.KindPostgres {
+					continue
+				}
+				if u, err := url.Parse(t.Source); err == nil {
+					if query := u.Query(); query.Has("password") {
+						query.Set("password", "xxxxx")
+						u.RawQuery = query.Encode()
+					}
+					targets[i].Source = u.Redacted()
+				} else {
+					targets[i].Source = "(hidden: not a valid URI)"
+				}
+			}
 		}
 
 		data, err := json.MarshalIndent(discovered, "", "  ")
