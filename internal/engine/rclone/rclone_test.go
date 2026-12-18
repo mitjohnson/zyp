@@ -10,6 +10,7 @@ import (
 	"zyp/internal/collector"
 	"zyp/internal/engine"
 	"zyp/internal/target"
+	"zyp/internal/workdir"
 )
 
 // TODO: Find better way to test without needing a shell script fake
@@ -60,7 +61,7 @@ func TestBackup_CopiesEachDump(t *testing.T) {
 		newDump(t, dir, "beta", false),
 	}
 
-	if err := r.Backup(context.Background(), dumps); err != nil {
+	if err := r.Backup(context.Background(), dumps, nil); err != nil {
 		t.Fatalf("Backup() error = %v", err)
 	}
 
@@ -69,33 +70,202 @@ func TestBackup_CopiesEachDump(t *testing.T) {
 		t.Fatalf("read done log: %v", err)
 	}
 	for _, d := range dumps {
-		want := "copy " + d.Path + " remote:bucket/" + d.Target.Name
+		resolved, err := filepath.EvalSymlinks(d.Path)
+		if err != nil {
+			t.Fatalf("resolve %s: %v", d.Path, err)
+		}
+		want := "copyto " + resolved + " remote:bucket/" + d.Target.Name + "/" + filepath.Base(d.Path)
 		if !strings.Contains(string(logged), want) {
 			t.Errorf("expected call %q not found in log:\n%s", want, logged)
 		}
 	}
 }
 
-func TestBackup_CompressesWhenRequested(t *testing.T) {
-	doneLog := filepath.Join(t.TempDir(), "done.log")
-	t.Setenv("HELPER_DONE_LOG", doneLog)
-
-	r := newRunner(t, "remote:bucket")
-	dir := t.TempDir()
-	d := newDump(t, dir, "alpha", true)
-
-	if err := r.Backup(context.Background(), []collector.Dump{d}); err != nil {
-		t.Fatalf("Backup() error = %v", err)
-	}
-
-	logged, err := os.ReadFile(doneLog)
+func openWorkDir(t *testing.T) (*workdir.WorkDir, string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
-		t.Fatalf("read done log: %v", err)
+		t.Fatalf("resolve temp dir: %v", err)
 	}
-	if !strings.Contains(string(logged), d.Path+".gz") {
-		t.Errorf("expected compressed path in call log, got:\n%s", logged)
+	wd, err := workdir.Open(root)
+	if err != nil {
+		t.Fatalf("open workdir: %v", err)
 	}
-	if _, err := os.Stat(d.Path + ".gz"); !os.IsNotExist(err) {
-		t.Errorf("expected temporary compressed file to be removed, stat err = %v", err)
+	t.Cleanup(func() {
+		if err := wd.Close(); err != nil {
+			t.Errorf("close workdir: %v", err)
+		}
+	})
+	return wd, root
+}
+
+func TestBackup_CompressesWhenRequested(t *testing.T) {
+	tests := []struct {
+		name     string
+		source   func(t *testing.T) string
+		wantFile string
+	}{
+		{
+			name: "file is gzipped",
+			source: func(t *testing.T) string {
+				path := filepath.Join(t.TempDir(), "app.db")
+				if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				return path
+			},
+			wantFile: "app.db.gz",
+		},
+		{
+			name: "directory is tarred and gzipped",
+			source: func(t *testing.T) string {
+				dir := filepath.Join(t.TempDir(), "uploads")
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				return dir
+			},
+			wantFile: "uploads.tar.gz",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			doneLog := filepath.Join(t.TempDir(), "done.log")
+			t.Setenv("HELPER_DONE_LOG", doneLog)
+
+			r := newRunner(t, "remote:bucket")
+			wd, root := openWorkDir(t)
+			src := test.source(t)
+			d := collector.Dump{Target: target.Target{Name: "alpha", Compress: true}, Path: src}
+
+			if err := r.Backup(context.Background(), []collector.Dump{d}, wd); err != nil {
+				t.Fatalf("Backup() error = %v", err)
+			}
+
+			logged, err := os.ReadFile(doneLog)
+			if err != nil {
+				t.Fatalf("read done log: %v", err)
+			}
+			fields := strings.Fields(string(logged))
+			if len(fields) != 3 || fields[0] != "copyto" || fields[2] != "remote:bucket/alpha/"+test.wantFile {
+				t.Fatalf("rclone call = %q, want copyto <compressed> remote:bucket/alpha/%s", logged, test.wantFile)
+			}
+			uploaded := fields[1]
+			if filepath.Base(uploaded) != test.wantFile {
+				t.Errorf("uploaded %s, want a file named %s", uploaded, test.wantFile)
+			}
+			if rel, err := filepath.Rel(root, uploaded); err != nil || strings.HasPrefix(rel, "..") {
+				t.Errorf("uploaded %s, want a path inside the workdir %s", uploaded, root)
+			}
+			if _, err := os.Stat(uploaded); !os.IsNotExist(err) { //nolint:gosec // path is read back from the test's own fake rclone log
+				t.Errorf("expected temporary compressed file to be removed, stat err = %v", err)
+			}
+			// Nothing may be written next to the source: it can be an app's live volume.
+			siblings, err := os.ReadDir(filepath.Dir(src))
+			if err != nil {
+				t.Fatalf("read source dir: %v", err)
+			}
+			if len(siblings) != 1 {
+				t.Errorf("source directory has %d entries after backup, want only the source", len(siblings))
+			}
+		})
+	}
+}
+
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	return dir
+}
+
+func TestBackup_Uncompressed(t *testing.T) {
+	tests := []struct {
+		name   string
+		source func(t *testing.T) (src, wantCall string)
+	}{
+		{
+			name: "file",
+			source: func(t *testing.T) (string, string) {
+				file := filepath.Join(resolvedTempDir(t), "app.conf")
+				if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				return file, "copyto " + file + " remote:bucket/app/app.conf"
+			},
+		},
+		{
+			name: "symlink to a file uploads the file under the link's name",
+			source: func(t *testing.T) (string, string) {
+				file := filepath.Join(resolvedTempDir(t), "real.conf")
+				if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				link := filepath.Join(t.TempDir(), "app.conf")
+				if err := os.Symlink(file, link); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+				return link, "copyto " + file + " remote:bucket/app/app.conf"
+			},
+		},
+		{
+			name: "directory",
+			source: func(t *testing.T) (string, string) {
+				dir := filepath.Join(resolvedTempDir(t), "uploads")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				return dir, "copy --links " + dir + " remote:bucket/app/uploads"
+			},
+		},
+		{
+			name: "symlink to a directory keeps the link's name",
+			source: func(t *testing.T) (string, string) {
+				dir := resolvedTempDir(t)
+				link := filepath.Join(t.TempDir(), "uploads")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+				return link, "copy --links " + dir + " remote:bucket/app/uploads"
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			doneLog := filepath.Join(t.TempDir(), "done.log")
+			t.Setenv("HELPER_DONE_LOG", doneLog)
+
+			r := newRunner(t, "remote:bucket")
+			src, want := test.source(t)
+			d := collector.Dump{Target: target.Target{Name: "app"}, Path: src}
+
+			if err := r.Backup(context.Background(), []collector.Dump{d}, nil); err != nil {
+				t.Fatalf("Backup() error = %v", err)
+			}
+
+			logged, err := os.ReadFile(doneLog)
+			if err != nil {
+				t.Fatalf("read done log: %v", err)
+			}
+			if got := strings.TrimSpace(string(logged)); got != want {
+				t.Errorf("rclone call = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestBackup_MissingSource(t *testing.T) {
+	r := newRunner(t, "remote:bucket")
+	d := collector.Dump{Target: target.Target{Name: "app"}, Path: filepath.Join(t.TempDir(), "missing")}
+
+	if err := r.Backup(context.Background(), []collector.Dump{d}, nil); err == nil {
+		t.Fatal("Backup() error = nil, want error for a missing source")
 	}
 }

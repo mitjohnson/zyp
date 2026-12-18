@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,74 +116,5 @@ func TestRunCommand_ConcurrentCallsDoNotRace(t *testing.T) {
 		if err != nil {
 			t.Errorf("RunCommand() error = %v", err)
 		}
-	}
-}
-
-func TestCompress(t *testing.T) {
-	tests := []struct {
-		name       string
-		content    string
-		missingSrc bool
-		wantErr    bool
-	}{
-		{
-			name:    "compresses and preserves content",
-			content: "the quick brown fox jumps over the lazy dog",
-		},
-		{
-			name:       "missing source file returns error",
-			missingSrc: true,
-			wantErr:    true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			dir := t.TempDir()
-			src := filepath.Join(dir, "source.txt")
-			if !test.missingSrc {
-				if err := os.WriteFile(src, []byte(test.content), 0o644); err != nil {
-					t.Fatalf("write source file: %v", err)
-				}
-			}
-			dst := filepath.Join(dir, "source.txt.gz")
-
-			err := Compress(src, dst)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("Compress() error = %v, wantErr %v", err, test.wantErr)
-			}
-			if test.wantErr {
-				return
-			}
-
-			f, err := os.Open(dst)
-			if err != nil {
-				t.Fatalf("open compressed file: %v", err)
-			}
-			defer func() {
-				if err := f.Close(); err != nil {
-					t.Errorf("close compressed file: %v", err)
-				}
-			}()
-
-			gz, err := gzip.NewReader(f)
-			if err != nil {
-				t.Fatalf("gzip.NewReader() error = %v", err)
-			}
-			defer func() {
-				if err := gz.Close(); err != nil {
-					t.Errorf("close gzip reader: %v", err)
-				}
-			}()
-
-			var got bytes.Buffer
-			const maxDecompressedSize = 10 << 20 // test fixtures are tiny; this just bounds the read
-			if _, err := io.Copy(&got, io.LimitReader(gz, maxDecompressedSize)); err != nil {
-				t.Fatalf("decompress: %v", err)
-			}
-			if got.String() != test.content {
-				t.Errorf("decompressed content = %q, want %q", got.String(), test.content)
-			}
-		})
 	}
 }

@@ -101,7 +101,7 @@ func groupByRepository(dumps []collector.Dump, cfg config.Config) map[string][]c
 	return groups
 }
 
-func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg config.Config) error {
+func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg config.Config, wd *workdir.WorkDir) error {
 	var g errgroup.Group
 	var errMutex sync.Mutex
 	var errs []error
@@ -133,7 +133,7 @@ func backupGroups(ctx context.Context, groups map[string][]collector.Dump, cfg c
 
 		eng := constructor(repo)
 		g.Go(func() error {
-			if err := eng.Backup(ctx, dumps); err != nil {
+			if err := eng.Backup(ctx, dumps, wd); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -179,7 +179,7 @@ func Run(ctx context.Context, cfg config.Config, providers []provider.Provider) 
 		return errors.Join(discoverErrs, collectErrs)
 	}
 
-	backupErrs := backupGroups(ctx, groupByRepository(dumps, cfg), cfg)
+	backupErrs := backupGroups(ctx, groupByRepository(dumps, cfg), cfg, wd)
 	if ctx.Err() != nil {
 		return errors.Join(context.Cause(ctx), discoverErrs, collectErrs, backupErrs)
 	}
