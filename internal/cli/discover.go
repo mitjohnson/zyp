@@ -40,6 +40,10 @@ var discoverCmd = &cobra.Command{
 					continue
 				}
 				if u, err := url.Parse(t.Source); err == nil {
+					if query := u.Query(); query.Has("password") {
+						query.Set("password", "xxxxx")
+						u.RawQuery = query.Encode()
+					}
 					targets[i].Source = u.Redacted()
 				} else {
 					targets[i].Source = "(hidden: not a valid URI)"

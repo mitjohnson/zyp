@@ -144,6 +144,7 @@ labels:
   zyp.media.file-path: /data/uploads
   zyp.media.repository: local        # this group's own setting
 ```
+
 ### How Postgres is dumped
 
 zyp first runs `pg_dump` inside the database container with `docker exec`.

@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"zyp/internal/collector"
@@ -46,7 +46,18 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("postgres source URI is empty")
 	}
 
-	dest, err := wd.Path(t.Name, filepath.Base(t.Source+".sql"))
+	// The dump is named after the database alone. The rest of the URI can
+	// hold a password, and the file name is kept in snapshots and remotes.
+	parsed, err := parseURI(uri)
+	if err != nil {
+		return collector.Dump{}, err
+	}
+	dbName := path.Base(parsed.Path)
+	if dbName == "/" || dbName == "." || dbName == ".." {
+		return collector.Dump{}, fmt.Errorf("postgres uri has no database name")
+	}
+
+	dest, err := wd.Path(t.Name, dbName+".sql")
 	if err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to prepare scratch path: %w", err)
 	}
@@ -81,6 +92,27 @@ func parseURI(uri string) (*url.URL, error) {
 			err = urlErr.Err
 		}
 		return nil, fmt.Errorf("parse postgres uri: %w", err)
+	}
+
+	query := parsed.Query()
+	if !query.Has("user") && !query.Has("password") {
+		return parsed, nil
+	}
+	user := parsed.User.Username()
+	if query.Has("user") {
+		user = query.Get("user")
+	}
+	password, hasPassword := parsed.User.Password()
+	if query.Has("password") {
+		password, hasPassword = query.Get("password"), true
+	}
+	query.Del("user")
+	query.Del("password")
+	parsed.RawQuery = query.Encode()
+	if hasPassword {
+		parsed.User = url.UserPassword(user, password)
+	} else {
+		parsed.User = url.User(user)
 	}
 	return parsed, nil
 }

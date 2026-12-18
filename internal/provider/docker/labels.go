@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -186,10 +187,15 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 		if filePath == "" {
 			return target.Target{}, fmt.Errorf("%sfile-path label is not set", prefix)
 		}
+
+		matched := ""
 		for _, mount := range mounts {
+			if len(mount.Destination) <= len(matched) {
+				continue
+			}
 			if filePath == mount.Destination || strings.HasPrefix(filePath, mount.Destination+"/") {
+				matched = mount.Destination
 				source = mount.Source + strings.TrimPrefix(filePath, mount.Destination)
-				break
 			}
 		}
 		if source == "" {
@@ -199,6 +205,14 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 		source = values["pg-uri"]
 		if source == "" {
 			return target.Target{}, fmt.Errorf("%spg-uri label is not set", prefix)
+		}
+
+		uri, err := url.Parse(source)
+		if err != nil || (uri.Scheme != "postgres" && uri.Scheme != "postgresql") {
+			return target.Target{}, fmt.Errorf("%spg-uri must be a postgres:// or postgresql:// URI", prefix)
+		}
+		if _, set := uri.User.Password(); set && uri.Query().Has("password") {
+			return target.Target{}, fmt.Errorf("%spg-uri sets a password both before the @ and in the query string: keep one", prefix)
 		}
 	}
 	if traversalPattern.MatchString(source) {

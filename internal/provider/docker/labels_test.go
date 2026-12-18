@@ -840,3 +840,107 @@ func TestParseLabels_Groups(t *testing.T) {
 		})
 	}
 }
+
+func TestParseLabels_Sources(t *testing.T) {
+	nested := []container.MountPoint{
+		{Destination: "/data", Source: "/srv/data"},
+		{Destination: "/data/uploads", Source: "/srv/uploads"},
+	}
+
+	tests := []struct {
+		name       string
+		labels     map[string]string
+		mounts     []container.MountPoint
+		wantSource string
+		wantErrMsg string
+	}{
+		{
+			name:       "nested mounts resolve to the innermost one",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads/photos"},
+			mounts:     nested,
+			wantSource: "/srv/uploads/photos",
+		},
+		{
+			name:       "nested mounts in the other order",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads/photos"},
+			mounts:     []container.MountPoint{nested[1], nested[0]},
+			wantSource: "/srv/uploads/photos",
+		},
+		{
+			name:       "a path beside the inner mount stays on the outer one",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "sqlite", "zyp.file-path": "/data/app.db"},
+			mounts:     nested,
+			wantSource: "/srv/data/app.db",
+		},
+		{
+			name:       "the inner mount's own path",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads"},
+			mounts:     nested,
+			wantSource: "/srv/uploads",
+		},
+		{
+			name:       "postgresql:// is accepted",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgresql://app@db:5432/app?sslmode=disable"},
+			wantSource: "postgresql://app@db:5432/app?sslmode=disable",
+		},
+		{
+			// Key/value conninfo isn't read correctly by every dump path, and
+			// discover can't mask its password.
+			name:       "a key/value connection string is rejected without echoing it",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "host=db dbname=app password=secret"},
+			wantErrMsg: "container test-container: zyp.pg-uri must be a postgres:// or postgresql:// URI",
+		},
+		{
+			name: "another scheme is rejected",
+			//nolint:gosec // test
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "mysql://app:secret@db/app"},
+			wantErrMsg: "container test-container: zyp.pg-uri must be a postgres:// or postgresql:// URI",
+		},
+		{
+			name:       "an unparseable uri is rejected without echoing it",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgres://app:secret@db:notaport/app"},
+			wantErrMsg: "container test-container: zyp.pg-uri must be a postgres:// or postgresql:// URI",
+		},
+		{
+			name:       "a password in the query string is accepted",
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgres://db/app?user=app&password=secret"},
+			wantSource: "postgres://db/app?user=app&password=secret",
+		},
+		{
+			name: "a password both before the @ and in the query string is rejected",
+			//nolint:gosec // test
+			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "postgres", "zyp.pg-uri": "postgres://app:secret@db/app?password=secret2"},
+			wantErrMsg: "container test-container: zyp.pg-uri sets a password both before the @ and in the query string: keep one",
+		},
+		{
+			name: "a group's bad uri names the group's label",
+			labels: map[string]string{
+				"zyp.enable":    "true",
+				"zyp.pg.kind":   "postgres",
+				"zyp.pg.pg-uri": "host=db dbname=app",
+			},
+			wantErrMsg: "container test-container (group pg): zyp.pg.pg-uri must be a postgres:// or postgresql:// URI",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok, err := parseOne(t, test.labels, test.mounts, nil)
+			if test.wantErrMsg != "" {
+				if ok || err == nil || err.Error() != test.wantErrMsg {
+					t.Errorf("target ok = %v, err = %v, want error %q", ok, err, test.wantErrMsg)
+				}
+				if err != nil && strings.Contains(err.Error(), "secret") {
+					t.Errorf("error %q repeats the password", err)
+				}
+				return
+			}
+			if err != nil || !ok {
+				t.Fatalf("ok = %v, err = %v, want a target", ok, err)
+			}
+			if got.Source != test.wantSource {
+				t.Errorf("Source = %q, want %q", got.Source, test.wantSource)
+			}
+		})
+	}
+}

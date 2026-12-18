@@ -89,6 +89,58 @@ func TestPostgresCollector_Collect(t *testing.T) {
 	}
 }
 
+func TestPostgresCollector_DumpName(t *testing.T) {
+	tests := []struct {
+		name     string
+		uri      string
+		wantFile string
+		wantErr  bool
+	}{
+		//nolint:gosec // test
+		{name: "password before the @", uri: "postgresql://user:secret@db:5432/app", wantFile: "app.sql"},
+		{name: "password in the query string", uri: "postgresql://db/app?user=user&password=secret", wantFile: "app.sql"},
+		{name: "other query options", uri: "postgresql://user@db/app?sslmode=disable", wantFile: "app.sql"},
+		{name: "url-encoded database name", uri: "postgresql://user@db/my%20app", wantFile: "my app.sql"},
+		{name: "no database name", uri: "postgresql://user@db/", wantErr: true},
+		{name: "no path at all", uri: "postgresql://user@db", wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			wd, err := workdir.Open(t.TempDir())
+			if err != nil {
+				t.Fatalf("open workdir: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := wd.Close(); err != nil {
+					t.Errorf("close workdir: %v", err)
+				}
+			})
+
+			coll := &Collector{providers: []provider.Provider{fakeExecProvider{stdout: []byte("-- dump")}}}
+			tgt := target.Target{
+				Name:   "app-db",
+				Kind:   target.KindPostgres,
+				Source: test.uri,
+				Meta:   map[string]string{"docker.containerID": "container-id"},
+			}
+			dump, err := coll.Collect(context.Background(), tgt, wd)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Collect() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if test.wantErr {
+				return
+			}
+			if got := filepath.Base(dump.Path); got != test.wantFile {
+				t.Errorf("dump file = %q, want %q", got, test.wantFile)
+			}
+			if strings.Contains(dump.Path, "secret") {
+				t.Errorf("dump path %q contains the password", dump.Path)
+			}
+		})
+	}
+}
+
 func TestBuildContainerExecCommand(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -135,6 +187,18 @@ func TestBuildContainerExecCommand(t *testing.T) {
 			name:    "unparseable uri errors",
 			uri:     "postgresql://%zz",
 			wantErr: true,
+		},
+		{
+			name:    "user and password from the query string",
+			uri:     "postgresql://localhost:5432/mydb?user=myuser&password=mypass&sslmode=disable",
+			wantCmd: []string{"pg_dump", "-U", "myuser", "--lock-wait-timeout=5min", "mydb"},
+			wantEnv: []string{"PGPASSWORD=mypass"},
+		},
+		{
+			name:    "password from the query string with the user before the @",
+			uri:     "postgresql://myuser@localhost:5432/mydb?password=mypass",
+			wantCmd: []string{"pg_dump", "-U", "myuser", "--lock-wait-timeout=5min", "mydb"},
+			wantEnv: []string{"PGPASSWORD=mypass"},
 		},
 	}
 
@@ -198,6 +262,12 @@ func TestBuildHostPgDumpArgs(t *testing.T) {
 			name:    "unparseable uri errors",
 			uri:     "postgresql://user:secret@%zz/db",
 			wantErr: true,
+		},
+		{
+			name:     "a password in the query string also moves to PGPASSWORD",
+			uri:      "postgresql://localhost/db?user=user&password=pass&sslmode=disable",
+			wantArgs: []string{"postgresql://user@localhost/db?sslmode=disable", "-f", "/tmp/dump.sql", "--lock-wait-timeout=5min"},
+			wantEnv:  []string{"PGPASSWORD=pass"},
 		},
 	}
 
