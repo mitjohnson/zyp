@@ -13,7 +13,7 @@ import (
 type Collector struct{}
 
 func init() {
-	collector.Register(target.KindFile, func(_ []provider.Provider) collector.Collector {
+	collector.Register(target.KindFile, target.KindSchema{SourceKey: "file-path", SourceType: target.SourcePath}, func(_ []provider.Provider) collector.Collector {
 		return &Collector{}
 	})
 }

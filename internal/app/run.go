@@ -43,6 +43,9 @@ func DiscoverAllTargets(ctx context.Context, providers []provider.Provider) (map
 			slog.Error("discovery failed", "provider", p.Name(), "error", e)
 			errs = append(errs, fmt.Errorf("discover %s: %w", p.Name(), e))
 		}
+		for i := range targets {
+			targets[i].Provider = p.Name()
+		}
 		results[p.Name()] = targets
 	}
 	return results, errors.Join(errs...)

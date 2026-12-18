@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,26 +14,15 @@ import (
 )
 
 var (
-	// pg_dump's --restrict-key requires a non-empty alphanumeric string
-	pgRestrictKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
-	safeNamePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	traversalPattern     = regexp.MustCompile(`(^|/)\.\.(/|$)`)
 	// Group names have no dots, so a label's segments stay unambiguous.
-	groupNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	groupNamePattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	containerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 )
 
 const labelPrefix = "zyp."
 
-var labelKinds = map[string][]target.Kind{
-	"kind":            nil,
-	"name":            nil,
-	"repository":      nil,
-	"compress":        nil,
-	"file-path":       {target.KindSQLite, target.KindFile},
-	"pg-uri":          {target.KindPostgres},
-	"pg-restrict-key": {target.KindPostgres},
-	"pg-container":    {target.KindPostgres},
-}
+// execContainerKey is docker's own key, not shared with other providers.
+const execContainerKey = "pg-container"
 
 func parseLabels(containerName, containerID string, labels map[string]string, mounts []container.MountPoint, running map[string]string) ([]target.Target, error) {
 	rawEnable, enableSet := labels["zyp.enable"]
@@ -56,7 +44,7 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 		if !grouped {
 			group, key = "", rest
 		}
-		_, known := labelKinds[key]
+		known := key == execContainerKey || target.IsSpecKey(key)
 		if (!grouped && !known) || (grouped && (group == "" || key == "" || strings.Contains(key, "."))) {
 			unknown = append(unknown, label)
 			continue
@@ -109,7 +97,7 @@ func parseLabels(containerName, containerID string, labels map[string]string, mo
 			}
 		} else {
 			owner = fmt.Sprintf("container %s (group %s)", containerName, group)
-			if _, reserved := labelKinds[group]; reserved || group == "enable" || !groupNamePattern.MatchString(group) {
+			if group == execContainerKey || target.IsSpecKey(group) || group == "enable" || !groupNamePattern.MatchString(group) {
 				errs = append(errs, fmt.Errorf("%s: invalid group name %q: use up to 32 lowercase letters, digits, '_' or '-', not a label name like kind", owner, group))
 				continue
 			}
@@ -137,86 +125,49 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 		prefix += group + "."
 	}
 
-	var unknown []string
-	for _, key := range slices.Sorted(maps.Keys(values)) {
-		if _, known := labelKinds[key]; !known {
-			unknown = append(unknown, prefix+key)
-		}
-	}
-	if len(unknown) > 0 {
-		return target.Target{}, fmt.Errorf("unknown label(s) %s", strings.Join(unknown, ", "))
-	}
+	execContainer, execContainerSet := values[execContainerKey]
+	// values is this group's own map, built by parseLabels.
+	delete(values, execContainerKey)
 
-	kind := target.Kind(values["kind"])
-	switch kind {
-	case "":
-		return target.Target{}, fmt.Errorf("%skind label is not set", prefix)
-	case target.KindSQLite, target.KindFile, target.KindPostgres:
-	default:
-		return target.Target{}, fmt.Errorf("unsupported kind %s", kind)
+	spec, err := target.ParseSpec(values, prefix, "label")
+	if err != nil {
+		return target.Target{}, err
 	}
-	for _, key := range slices.Sorted(maps.Keys(values)) {
-		if kinds := labelKinds[key]; kinds != nil && !slices.Contains(kinds, kind) {
-			return target.Target{}, fmt.Errorf("label %s%s does not apply to kind %s", prefix, key, kind)
+	schema, _ := target.LookupKind(spec.Kind)
+
+	if execContainerSet {
+		if !schema.Exec {
+			return target.Target{}, fmt.Errorf("label %s%s does not apply to kind %s", prefix, execContainerKey, spec.Kind)
+		}
+		if !containerNamePattern.MatchString(execContainer) {
+			return target.Target{}, fmt.Errorf("%s%s %q is not a valid container name", prefix, execContainerKey, execContainer)
 		}
 	}
 
-	var compress bool
-	if raw, ok := values["compress"]; ok {
-		var err error
-		if compress, err = strconv.ParseBool(raw); err != nil {
-			return target.Target{}, fmt.Errorf("%scompress must be true or false, got %q", prefix, raw)
-		}
-	}
-
-	name := values["name"]
+	name := spec.Name
 	if name == "" {
 		name = containerName
 		if group != "" {
 			name += "-" + group
 		}
 	}
-	if !safeNamePattern.MatchString(name) {
-		return target.Target{}, fmt.Errorf("target name %q is not valid: use up to 64 letters, digits, '.', '_' or '-', starting with a letter or digit", name)
-	}
 
-	var source string
-	switch kind {
-	case target.KindSQLite, target.KindFile:
-		filePath := values["file-path"]
-		if filePath == "" {
-			return target.Target{}, fmt.Errorf("%sfile-path label is not set", prefix)
-		}
-
+	source := spec.Source
+	if schema.SourceType == target.SourcePath {
+		source = ""
 		matched := ""
 		for _, mount := range mounts {
 			if len(mount.Destination) <= len(matched) {
 				continue
 			}
-			if filePath == mount.Destination || strings.HasPrefix(filePath, mount.Destination+"/") {
+			if spec.Source == mount.Destination || strings.HasPrefix(spec.Source, mount.Destination+"/") {
 				matched = mount.Destination
-				source = mount.Source + strings.TrimPrefix(filePath, mount.Destination)
+				source = mount.Source + strings.TrimPrefix(spec.Source, mount.Destination)
 			}
 		}
 		if source == "" {
-			return target.Target{}, fmt.Errorf("%sfile-path %s not found", prefix, filePath)
+			return target.Target{}, fmt.Errorf("%s%s %s not found", prefix, schema.SourceKey, spec.Source)
 		}
-	case target.KindPostgres:
-		source = values["pg-uri"]
-		if source == "" {
-			return target.Target{}, fmt.Errorf("%spg-uri label is not set", prefix)
-		}
-
-		uri, err := url.Parse(source)
-		if err != nil || (uri.Scheme != "postgres" && uri.Scheme != "postgresql") {
-			return target.Target{}, fmt.Errorf("%spg-uri must be a postgres:// or postgresql:// URI", prefix)
-		}
-		if _, set := uri.User.Password(); set && uri.Query().Has("password") {
-			return target.Target{}, fmt.Errorf("%spg-uri sets a password both before the @ and in the query string: keep one", prefix)
-		}
-	}
-	if traversalPattern.MatchString(source) {
-		return target.Target{}, errors.New("detected potential path traversal, skipping target")
 	}
 
 	meta := map[string]string{"docker.containerID": containerID}
@@ -224,31 +175,14 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 		meta["docker.group"] = group
 	}
 
-	if restrictKey := values["pg-restrict-key"]; restrictKey != "" {
-		if !pgRestrictKeyPattern.MatchString(restrictKey) {
-			return target.Target{}, fmt.Errorf("%spg-restrict-key must be non-empty and alphanumeric (pg_dump's own requirement)", prefix)
-		}
-		meta["postgres.restrict-key"] = restrictKey
-	}
-
-	if pgContainer, set := values["pg-container"]; set {
-		if !safeNamePattern.MatchString(pgContainer) {
-			return target.Target{}, fmt.Errorf("%spg-container %q is not a valid container name", prefix, pgContainer)
-		}
-		id, found := running[pgContainer]
+	if execContainerSet {
+		id, found := running[execContainer]
 		if !found {
-			return target.Target{}, fmt.Errorf("%spg-container %q is not a running container", prefix, pgContainer)
+			return target.Target{}, fmt.Errorf("%s%s %q is not a running container", prefix, execContainerKey, execContainer)
 		}
 		meta["docker.containerID"] = id
-		meta["docker.pg-container"] = pgContainer
+		meta["docker."+execContainerKey] = execContainer
 	}
 
-	return target.Target{
-		Name:       name,
-		Kind:       kind,
-		Source:     source,
-		Repository: values["repository"],
-		Compress:   compress,
-		Meta:       meta,
-	}, nil
+	return spec.Build(name, source, meta)
 }

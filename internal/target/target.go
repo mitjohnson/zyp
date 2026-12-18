@@ -14,6 +14,8 @@ type Target struct {
 	Source     string
 	Repository string
 	Compress   bool
+	Provider   string
+	Options    map[string]string `json:"Options,omitempty"`
 
 	// Provider specific metadata, ex. docker container ID
 	Meta map[string]string `json:"Meta,omitempty"`

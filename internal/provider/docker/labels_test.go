@@ -453,13 +453,11 @@ func TestParseLabels(t *testing.T) {
 				wantOk: true,
 				//nolint:gosec // test
 				wantTarget: target.Target{
-					Name:   "test-container",
-					Kind:   target.KindPostgres,
-					Source: "postgresql://user:pass@localhost:5432/app",
-					Meta: map[string]string{
-						"docker.containerID":    testContainerID,
-						"postgres.restrict-key": "myChosenKey123",
-					},
+					Name:    "test-container",
+					Kind:    target.KindPostgres,
+					Source:  "postgresql://user:pass@localhost:5432/app",
+					Options: map[string]string{"pg-restrict-key": "myChosenKey123"},
+					Meta:    map[string]string{"docker.containerID": testContainerID},
 				},
 			},
 			{
@@ -497,7 +495,8 @@ func TestParseLabels(t *testing.T) {
 		//nolint:gosec // test
 		const pgURI = "postgresql://paperless:pass@postgres:5432/paperless"
 		const dbID = "db-container-id"
-		running := map[string]string{"postgres": dbID}
+		longName := strings.Repeat("a", 80)
+		running := map[string]string{"postgres": dbID, longName: "long-id"}
 
 		tests := []struct {
 			name       string
@@ -522,6 +521,25 @@ func TestParseLabels(t *testing.T) {
 					Meta: map[string]string{
 						"docker.containerID":  dbID,
 						"docker.pg-container": "postgres",
+					},
+				},
+			},
+			{
+				name: "long container names are allowed, as in docker",
+				labels: map[string]string{
+					"zyp.enable":       "true",
+					"zyp.kind":         "postgres",
+					"zyp.pg-uri":       pgURI,
+					"zyp.pg-container": longName,
+				},
+				wantOk: true,
+				wantTarget: target.Target{
+					Name:   "test-container",
+					Kind:   target.KindPostgres,
+					Source: pgURI,
+					Meta: map[string]string{
+						"docker.containerID":  "long-id",
+						"docker.pg-container": longName,
 					},
 				},
 			},

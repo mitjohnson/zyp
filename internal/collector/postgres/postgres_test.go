@@ -24,6 +24,7 @@ func TestPostgresCollector_Collect(t *testing.T) {
 		breakPath       bool
 		wantErr         bool
 		wantErrContains []string
+		wantErrPrefix   string
 	}{
 		{
 			name:    "wrong kind",
@@ -47,13 +48,62 @@ func TestPostgresCollector_Collect(t *testing.T) {
 			//nolint:gosec // test
 			target: target.Target{
 				Name: "test-postgres", Kind: target.KindPostgres,
-				Source: "postgresql://user:pass@localhost/dbname",
-				Meta:   map[string]string{"docker.containerID": "container-id"},
+				Source:   "postgresql://user:pass@localhost/dbname",
+				Provider: "fake-exec",
 			},
 			providers:       []provider.Provider{fakeExecProvider{err: errors.New("lock timeout")}},
 			breakPath:       true,
 			wantErr:         true,
 			wantErrContains: []string{"lock timeout", "host fallback: pg_dump binary not found"},
+		},
+		{
+			name: "owner without exec goes straight to the host",
+			//nolint:gosec // test
+			target: target.Target{
+				Name: "test-postgres", Kind: target.KindPostgres,
+				Source:   "postgresql://user:pass@localhost/dbname",
+				Provider: "non-exec",
+			},
+			providers:     []provider.Provider{fakeNonExecProvider{}, fakeExecProvider{err: errors.New("boom")}},
+			breakPath:     true,
+			wantErr:       true,
+			wantErrPrefix: "pg_dump binary not found in $PATH",
+		},
+		{
+			name: "target without a provider goes straight to the host",
+			//nolint:gosec // test
+			target: target.Target{
+				Name: "test-postgres", Kind: target.KindPostgres,
+				Source: "postgresql://user:pass@localhost/dbname",
+			},
+			providers:     []provider.Provider{fakeExecProvider{err: errors.New("boom")}},
+			breakPath:     true,
+			wantErr:       true,
+			wantErrPrefix: "pg_dump binary not found in $PATH",
+		},
+		{
+			name: "exec provider that didn't find the target is not used",
+			//nolint:gosec // test
+			target: target.Target{
+				Name: "test-postgres", Kind: target.KindPostgres,
+				Source:   "postgresql://user:pass@localhost/dbname",
+				Provider: "file",
+			},
+			providers:     []provider.Provider{fakeExecProvider{err: errors.New("boom")}},
+			breakPath:     true,
+			wantErr:       true,
+			wantErrPrefix: "pg_dump binary not found in $PATH",
+		},
+		{
+			name: "exec through the owner",
+			//nolint:gosec // test
+			target: target.Target{
+				Name: "test-postgres", Kind: target.KindPostgres,
+				Source:   "postgresql://user:pass@localhost/dbname",
+				Provider: "fake-exec",
+			},
+			providers: []provider.Provider{fakeNonExecProvider{}, fakeExecProvider{stdout: []byte("-- dump")}},
+			breakPath: true,
 		},
 	}
 
@@ -84,6 +134,9 @@ func TestPostgresCollector_Collect(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Errorf("Collect() error = %v, want it to contain %q", err, want)
 				}
+			}
+			if test.wantErrPrefix != "" && (err == nil || !strings.HasPrefix(err.Error(), test.wantErrPrefix)) {
+				t.Errorf("Collect() error = %v, want it to start with %q", err, test.wantErrPrefix)
 			}
 		})
 	}
@@ -119,10 +172,10 @@ func TestPostgresCollector_DumpName(t *testing.T) {
 
 			coll := &Collector{providers: []provider.Provider{fakeExecProvider{stdout: []byte("-- dump")}}}
 			tgt := target.Target{
-				Name:   "app-db",
-				Kind:   target.KindPostgres,
-				Source: test.uri,
-				Meta:   map[string]string{"docker.containerID": "container-id"},
+				Name:     "app-db",
+				Kind:     target.KindPostgres,
+				Source:   test.uri,
+				Provider: "fake-exec",
 			}
 			dump, err := coll.Collect(context.Background(), tgt, wd)
 			if (err != nil) != test.wantErr {
@@ -322,7 +375,7 @@ func (fakeExecProvider) Name() string                                      { ret
 func (fakeExecProvider) Discover(context.Context) ([]target.Target, error) { return nil, nil }
 func (fakeExecProvider) HealthCheck(context.Context) error                 { return nil }
 
-func (f fakeExecProvider) Exec(_ context.Context, _ string, _ []string, _ []string, stdout io.Writer) error {
+func (f fakeExecProvider) Exec(_ context.Context, _ target.Target, _ []string, _ []string, stdout io.Writer) error {
 	if _, err := stdout.Write(f.stdout); err != nil {
 		return err
 	}
@@ -331,6 +384,7 @@ func (f fakeExecProvider) Exec(_ context.Context, _ string, _ []string, _ []stri
 
 func TestCollectViaContainerExec(t *testing.T) {
 	errBoom := errors.New("boom")
+	execTarget := target.Target{Name: "test-target", Kind: target.KindPostgres, Provider: "fake-exec"}
 	//nolint:gosec // test
 	const uri = "postgresql://user:pass@ignored/dbname"
 
@@ -341,7 +395,7 @@ func TestCollectViaContainerExec(t *testing.T) {
 		}
 
 		ep := fakeExecProvider{stdout: []byte("-- new dump")}
-		if err := collectViaContainerExec(context.Background(), ep, "container-id", uri, dest, ""); err != nil {
+		if err := collectViaContainerExec(context.Background(), ep, execTarget, uri, dest, ""); err != nil {
 			t.Fatalf("collectViaContainerExec() error = %v", err)
 		}
 
@@ -365,7 +419,7 @@ func TestCollectViaContainerExec(t *testing.T) {
 		dest := filepath.Join(t.TempDir(), "dump.sql")
 
 		ep := fakeExecProvider{stdout: []byte("-- half a dump"), err: errBoom}
-		err := collectViaContainerExec(context.Background(), ep, "container-id", uri, dest, "")
+		err := collectViaContainerExec(context.Background(), ep, execTarget, uri, dest, "")
 
 		if !errors.Is(err, errBoom) {
 			t.Errorf("collectViaContainerExec() error = %v, want it to wrap %v", err, errBoom)
@@ -378,62 +432,12 @@ func TestCollectViaContainerExec(t *testing.T) {
 	t.Run("unwritable destination errors before running pg_dump", func(t *testing.T) {
 		dest := filepath.Join(t.TempDir(), "missing-dir", "dump.sql")
 
-		err := collectViaContainerExec(context.Background(), fakeExecProvider{}, "container-id", uri, dest, "")
+		err := collectViaContainerExec(context.Background(), fakeExecProvider{}, execTarget, uri, dest, "")
 
 		if err == nil || !strings.Contains(err.Error(), "create dump file") {
 			t.Errorf("collectViaContainerExec() error = %v, want a create dump file error", err)
 		}
 	})
-}
-
-func TestCollectViaFirstExecProvider(t *testing.T) {
-	tests := []struct {
-		name      string
-		providers []provider.Provider
-		wantOK    bool
-		wantErr   bool
-	}{
-		{
-			name:      "no providers falls back",
-			providers: nil,
-			wantOK:    false,
-		},
-		{
-			name:      "provider without exec capability is skipped, falls back",
-			providers: []provider.Provider{fakeNonExecProvider{}},
-			wantOK:    false,
-		},
-		{
-			name:      "exec-capable provider succeeds",
-			providers: []provider.Provider{fakeExecProvider{stdout: []byte("-- dump content")}},
-			wantOK:    true,
-		},
-		{
-			name:      "exec-capable provider erroring falls back rather than failing outright",
-			providers: []provider.Provider{fakeExecProvider{err: errors.New("boom")}},
-			wantOK:    false,
-			wantErr:   true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			dest := filepath.Join(t.TempDir(), "dump.sql")
-
-			got, err := collectViaFirstExecProvider(
-				context.Background(), test.providers,
-				"test-target", "container-id",
-				"postgresql://user:pass@ignored/dbname", dest, "",
-			)
-
-			if got != test.wantOK {
-				t.Errorf("collectViaFirstExecProvider() = %v, want %v", got, test.wantOK)
-			}
-			if (err != nil) != test.wantErr {
-				t.Errorf("collectViaFirstExecProvider() error = %v, wantErr %v", err, test.wantErr)
-			}
-		})
-	}
 }
 
 func TestFinalize(t *testing.T) {

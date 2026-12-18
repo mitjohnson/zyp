@@ -21,7 +21,7 @@ import (
 type Collector struct{}
 
 func init() {
-	collector.Register(target.KindSQLite, func(_ []provider.Provider) collector.Collector {
+	collector.Register(target.KindSQLite, target.KindSchema{SourceKey: "file-path", SourceType: target.SourcePath}, func(_ []provider.Provider) collector.Collector {
 		return &Collector{}
 	})
 }
