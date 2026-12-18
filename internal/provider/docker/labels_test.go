@@ -12,9 +12,23 @@ import (
 
 const testContainerID = "container-id-123"
 
+func parseOne(t *testing.T, labels map[string]string, mounts []container.MountPoint, running map[string]string) (target.Target, bool, error) {
+	t.Helper()
+	targets, err := parseLabels("test-container", testContainerID, labels, mounts, running)
+	switch len(targets) {
+	case 0:
+		return target.Target{}, false, err
+	case 1:
+		return targets[0], true, err
+	default:
+		t.Fatalf("parseLabels() returned %d targets, want at most 1: %+v", len(targets), targets)
+		return target.Target{}, false, err
+	}
+}
+
 func TestParseLabels(t *testing.T) {
 	t.Run("not opted in", func(t *testing.T) {
-		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{}, nil, nil)
+		_, ok, err := parseOne(t, map[string]string{}, nil, nil)
 		if ok {
 			t.Errorf("ok = %v, want false", ok)
 		}
@@ -24,7 +38,7 @@ func TestParseLabels(t *testing.T) {
 	})
 
 	t.Run("unknown backup.kind errors", func(t *testing.T) {
-		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{
+		_, ok, err := parseOne(t, map[string]string{
 			"zyp.enable": "true",
 			"zyp.kind":   "mongodb",
 		}, nil, nil)
@@ -42,7 +56,7 @@ func TestParseLabels(t *testing.T) {
 			"label empty":  {"zyp.enable": "true", "zyp.kind": ""},
 		} {
 			t.Run(name, func(t *testing.T) {
-				_, ok, err := parseLabels("test-container", testContainerID, labels, nil, nil)
+				_, ok, err := parseOne(t, labels, nil, nil)
 				if ok {
 					t.Errorf("ok = %v, want false", ok)
 				}
@@ -55,7 +69,7 @@ func TestParseLabels(t *testing.T) {
 	})
 
 	t.Run("whitespace-only zyp.kind errors as unsupported", func(t *testing.T) {
-		_, ok, err := parseLabels("test-container", testContainerID, map[string]string{
+		_, ok, err := parseOne(t, map[string]string{
 			"zyp.enable": "true",
 			"zyp.kind":   " ",
 		}, nil, nil)
@@ -154,7 +168,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, nil)
+				got, ok, err := parseOne(t, test.labels, nil, nil)
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
 				}
@@ -256,7 +270,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts, nil)
+				got, ok, err := parseOne(t, test.labels, test.mounts, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -381,7 +395,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				_, ok, err := parseLabels("test-container", testContainerID, test.labels, test.mounts, nil)
+				_, ok, err := parseOne(t, test.labels, test.mounts, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -464,7 +478,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, nil)
+				got, ok, err := parseOne(t, test.labels, nil, nil)
 
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
@@ -545,7 +559,7 @@ func TestParseLabels(t *testing.T) {
 
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
-				got, ok, err := parseLabels("test-container", testContainerID, test.labels, nil, running)
+				got, ok, err := parseOne(t, test.labels, nil, running)
 				if ok != test.wantOk {
 					t.Errorf("ok = %v, want %v", ok, test.wantOk)
 				}
@@ -564,4 +578,265 @@ func TestParseLabels(t *testing.T) {
 			})
 		}
 	})
+}
+
+func errStrings(err error) []string {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var msgs []string
+		for _, e := range joined.Unwrap() {
+			msgs = append(msgs, e.Error())
+		}
+		return msgs
+	}
+	return []string{err.Error()}
+}
+
+func TestParseLabels_Groups(t *testing.T) {
+	//nolint:gosec // test
+	const pgURI = "postgresql://app:pass@postgres:5432/app"
+	mounts := []container.MountPoint{{Destination: "/data", Source: "/srv/app/data"}}
+	running := map[string]string{"postgres": "db-container-id"}
+
+	meta := func(group string) map[string]string {
+		m := map[string]string{"docker.containerID": testContainerID}
+		if group != "" {
+			m["docker.group"] = group
+		}
+		return m
+	}
+	sqlite := func(name, group string) target.Target {
+		return target.Target{Name: name, Kind: target.KindSQLite, Source: "/srv/app/data/app.db", Meta: meta(group)}
+	}
+	files := func(name, group string) target.Target {
+		return target.Target{Name: name, Kind: target.KindFile, Source: "/srv/app/data/uploads", Meta: meta(group)}
+	}
+	withRepo := func(t target.Target, repo string, compress bool) target.Target {
+		t.Repository, t.Compress = repo, compress
+		return t
+	}
+
+	tests := []struct {
+		name string
+		// containerName defaults to test-container.
+		containerName string
+		labels        map[string]string
+		wantTargets   []target.Target
+		wantErrs      []string
+	}{
+		{
+			name: "each group is a target named after the container and group",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.db.kind":         "sqlite",
+				"zyp.db.file-path":    "/data/app.db",
+				"zyp.media.kind":      "file",
+				"zyp.media.file-path": "/data/uploads",
+			},
+			wantTargets: []target.Target{sqlite("test-container-db", "db"), files("test-container-media", "media")},
+		},
+		{
+			name: "container repository and compress are defaults a group can override",
+			labels: map[string]string{
+				"zyp.enable":           "true",
+				"zyp.repository":       "offsite",
+				"zyp.compress":         "true",
+				"zyp.db.kind":          "sqlite",
+				"zyp.db.file-path":     "/data/app.db",
+				"zyp.media.kind":       "file",
+				"zyp.media.file-path":  "/data/uploads",
+				"zyp.media.repository": "local",
+				"zyp.media.compress":   "false",
+			},
+			wantTargets: []target.Target{
+				withRepo(sqlite("test-container-db", "db"), "offsite", true),
+				withRepo(files("test-container-media", "media"), "local", false),
+			},
+		},
+		{
+			name: "the container's own target sits alongside its groups",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.kind":            "sqlite",
+				"zyp.file-path":       "/data/app.db",
+				"zyp.media.kind":      "file",
+				"zyp.media.file-path": "/data/uploads",
+			},
+			wantTargets: []target.Target{sqlite("test-container", ""), files("test-container-media", "media")},
+		},
+		{
+			name: "only defaults at the top level is not a target of its own",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.repository":      "offsite",
+				"zyp.media.kind":      "file",
+				"zyp.media.file-path": "/data/uploads",
+			},
+			wantTargets: []target.Target{withRepo(files("test-container-media", "media"), "offsite", false)},
+		},
+		{
+			name: "zyp.<group>.name overrides the default name",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+				"zyp.db.name":      "app-database",
+			},
+			wantTargets: []target.Target{sqlite("app-database", "db")},
+		},
+		{
+			name: "postgres group execs into zyp.<group>.pg-container",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.pg.kind":         "postgres",
+				"zyp.pg.pg-uri":       pgURI,
+				"zyp.pg.pg-container": "postgres",
+			},
+			wantTargets: []target.Target{{
+				Name:   "test-container-pg",
+				Kind:   target.KindPostgres,
+				Source: pgURI,
+				Meta:   map[string]string{"docker.containerID": "db-container-id", "docker.group": "pg", "docker.pg-container": "postgres"},
+			}},
+		},
+		{
+			name: "a broken group doesn't stop the others",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.db.kind":         "sqlite",
+				"zyp.db.file-path":    "/data/app.db",
+				"zyp.media.file-path": "/data/uploads",
+			},
+			wantTargets: []target.Target{sqlite("test-container-db", "db")},
+			wantErrs:    []string{"container test-container (group media): zyp.media.kind label is not set"},
+		},
+		{
+			name: "unknown key in a group fails only that group",
+			labels: map[string]string{
+				"zyp.enable":          "true",
+				"zyp.db.kidn":         "sqlite",
+				"zyp.media.kind":      "file",
+				"zyp.media.file-path": "/data/uploads",
+			},
+			wantTargets: []target.Target{files("test-container-media", "media")},
+			wantErrs:    []string{"container test-container (group db): unknown label(s) zyp.db.kidn"},
+		},
+		{
+			name: "zyp.enable can't be set per group",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.db.enable":    "false",
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+			},
+			wantErrs: []string{"container test-container (group db): unknown label(s) zyp.db.enable"},
+		},
+		{
+			name: "a group's label for another kind is named in full",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+				"zyp.db.pg-uri":    pgURI,
+			},
+			wantErrs: []string{"container test-container (group db): label zyp.db.pg-uri does not apply to kind sqlite"},
+		},
+		{
+			name: "a group's bad compress names the group's label",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+				"zyp.db.compress":  "yes",
+			},
+			wantErrs: []string{`container test-container (group db): zyp.db.compress must be true or false, got "yes"`},
+		},
+		{
+			name: "a bad container-level default fails every group",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.compress":     "yes",
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+			},
+			wantErrs: []string{`container test-container: zyp.compress must be true or false, got "yes"`},
+		},
+		{
+			name: "uppercase group name is rejected, not merged",
+			labels: map[string]string{
+				"zyp.enable":       "true",
+				"zyp.DB.kind":      "sqlite",
+				"zyp.DB.file-path": "/data/app.db",
+			},
+			wantErrs: []string{`container test-container (group DB): invalid group name "DB": use up to 32 lowercase letters, digits, '_' or '-', not a label name like kind`},
+		},
+		{
+			name: "a label name can't be a group name",
+			labels: map[string]string{
+				"zyp.enable":    "true",
+				"zyp.kind.kind": "sqlite",
+			},
+			wantErrs: []string{`container test-container (group kind): invalid group name "kind": use up to 32 lowercase letters, digits, '_' or '-', not a label name like kind`},
+		},
+		{
+			name: "too many segments is an unknown label",
+			labels: map[string]string{
+				"zyp.enable":     "true",
+				"zyp.db.x.kind":  "sqlite",
+				"zyp.media.kind": "file",
+			},
+			wantErrs: []string{"container test-container: unknown label(s) zyp.db.x.kind"},
+		},
+		{
+			name: "an empty segment is an unknown label",
+			labels: map[string]string{
+				"zyp.enable": "true",
+				"zyp..kind":  "sqlite",
+			},
+			wantErrs: []string{"container test-container: unknown label(s) zyp..kind"},
+		},
+		{
+			name: "groups still need zyp.enable",
+			labels: map[string]string{
+				"zyp.db.kind":      "sqlite",
+				"zyp.db.file-path": "/data/app.db",
+			},
+			wantErrs: []string{"container test-container: has zyp.* labels but zyp.enable is not set"},
+		},
+		{
+			name: "a disabled container skips its groups, even broken ones",
+			labels: map[string]string{
+				"zyp.enable":  "false",
+				"zyp.db.kidn": "sqlite",
+			},
+		},
+		{
+			name:          "a default name too long to be a target name errors",
+			containerName: "a-container-name-that-is-already-fifty-characters",
+			labels: map[string]string{
+				"zyp.enable":                      "true",
+				"zyp.uploads-and-media.kind":      "file",
+				"zyp.uploads-and-media.file-path": "/data/uploads",
+			},
+			wantErrs: []string{`container a-container-name-that-is-already-fifty-characters (group uploads-and-media): target name "a-container-name-that-is-already-fifty-characters-uploads-and-media" is not valid: use up to 64 letters, digits, '.', '_' or '-', starting with a letter or digit`},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			containerName := test.containerName
+			if containerName == "" {
+				containerName = "test-container"
+			}
+			got, err := parseLabels(containerName, testContainerID, test.labels, mounts, running)
+			if !reflect.DeepEqual(got, test.wantTargets) {
+				t.Errorf("targets =\n%+v\nwant\n%+v", got, test.wantTargets)
+			}
+			if msgs := errStrings(err); !reflect.DeepEqual(msgs, test.wantErrs) {
+				t.Errorf("errors =\n%q\nwant\n%q", msgs, test.wantErrs)
+			}
+		})
+	}
 }

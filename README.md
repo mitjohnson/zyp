@@ -107,14 +107,14 @@ volumes:
 | Label                 | Applies to | Description                                                                                    |
 | --------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
 | `zyp.enable`          | all        | Required. `true` to back up this container; `false` to skip it.                                |
-| `zyp.kind`            | all        | Required. `postgres` or `sqlite`.                                                              |
+| `zyp.kind`            | all        | Required. `postgres`, `sqlite` or `file`.                                                      |
 | `zyp.name`            | all        | Name used for the dump. Defaults to the container name. Letters, digits, `.`, `_`, `-`.        |
 | `zyp.repository`      | all        | Which repository to send it to. Defaults to `defaultRepository`.                               |
 | `zyp.compress`        | all        | `true` to gzip the dump before upload. rclone only; restic already compresses.                 |
 | `zyp.pg-uri`          | postgres   | Required. Connection URI, including the database name.                                         |
 | `zyp.pg-restrict-key` | postgres   | Fixed key for `pg_dump --restrict-key` (alphanumeric), so unchanged databases dedupe in restic. |
 | `zyp.pg-container`    | postgres   | Run `pg_dump` in this container instead of the labelled one. See [Shared database containers](#shared-database-containers). |
-| `zyp.file-path`       | sqlite     | Required. Path to the database file **inside the container**. It must be on a mounted volume.  |
+| `zyp.file-path`       | sqlite, file | Required. Path to the database file, or for `file` the file or directory, **inside the container**. It must be on a mounted volume. |
 
 zyp is strict about labels, so a typo doesn't silently stop a backup. A
 container with any `zyp.*` label must set `zyp.enable`, and a container with
@@ -122,12 +122,28 @@ an unknown label, or a label that doesn't apply to its kind, is reported as
 an error.
 
 Target names must be unique, because a target's name picks the folder its
-dumps go to. If two containers end up with the same name (through
+dumps go to. If two targets end up with the same name (through
 `zyp.name`, or a `zyp.name` that matches another container's name), both are
 reported as errors and neither is backed up.
 
 Only running containers are discovered.
 
+### Several targets per container
+
+To back up more than one thing from a container, put each in a group:
+`zyp.<group>.<label>` takes any label from the table above except
+`zyp.enable`, which always covers the whole container.
+
+```yaml
+labels:
+  zyp.enable: "true"
+  zyp.repository: offsite            # default for every group
+  zyp.db.kind: sqlite
+  zyp.db.file-path: /data/app.db
+  zyp.media.kind: file
+  zyp.media.file-path: /data/uploads
+  zyp.media.repository: local        # this group's own setting
+```
 ### How Postgres is dumped
 
 zyp first runs `pg_dump` inside the database container with `docker exec`.
