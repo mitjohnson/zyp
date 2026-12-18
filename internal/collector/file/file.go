@@ -25,11 +25,11 @@ func (s *Collector) Collect(_ context.Context, t target.Target, _ *workdir.WorkD
 
 	file, statErr := os.Stat(t.Source)
 	if statErr != nil {
-		return collector.Dump{}, fmt.Errorf("failed to stat file descriptor: %w", statErr)
+		return collector.Dump{}, fmt.Errorf("stat %s: %w", t.Source, statErr)
 	}
 
 	if !file.IsDir() && !file.Mode().IsRegular() {
-		return collector.Dump{}, fmt.Errorf("file path doesnt point to file or directory")
+		return collector.Dump{}, fmt.Errorf("%s is not a regular file or directory", t.Source)
 	}
 
 	return collector.Dump{Target: t, Path: t.Source}, nil

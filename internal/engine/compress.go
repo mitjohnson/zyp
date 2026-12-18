@@ -21,7 +21,7 @@ const compressedDir = ".compressed"
 func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetName string) (path string, err error) {
 	file, statErr := os.Stat(src)
 	if statErr != nil {
-		return "", fmt.Errorf("stat %s: %w", src, err)
+		return "", fmt.Errorf("stat %s: %w", src, statErr)
 	}
 
 	name := filepath.Base(src) + ".gz"

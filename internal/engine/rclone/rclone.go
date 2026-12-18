@@ -82,22 +82,19 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 }
 
 func (r Runner) copyArgs(localPath, targetName string) (args []string, dest string, err error) {
-	dest = path.Join(r.Repository, targetName)
-
 	info, err := os.Stat(localPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("stat %s: %w", localPath, err)
 	}
-	if !info.IsDir() {
-		return []string{"copy", localPath, dest}, dest, nil
-	}
 
-	// The source may be a symlink to a directory: give rclone the directory
-	// itself, but keep the name the target was configured with.
 	resolved, err := filepath.EvalSymlinks(localPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve %s: %w", localPath, err)
 	}
-	dest = path.Join(dest, filepath.Base(localPath))
-	return []string{"copy", "--links", resolved, dest}, dest, nil
+
+	dest = path.Join(r.Repository, targetName, filepath.Base(localPath))
+	if info.IsDir() {
+		return []string{"copy", "--links", resolved, dest}, dest, nil
+	}
+	return []string{"copyto", resolved, dest}, dest, nil
 }
