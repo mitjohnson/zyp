@@ -2,10 +2,8 @@ package engine
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"sync"
@@ -13,6 +11,7 @@ import (
 	"zyp/internal/collector"
 	"zyp/internal/config"
 	"zyp/internal/proc"
+	"zyp/internal/workdir"
 )
 
 type Runner struct {
@@ -22,7 +21,9 @@ type Runner struct {
 }
 
 type Engine interface {
-	Backup(ctx context.Context, dumps []collector.Dump) error
+	// Backup sends dumps to the repository. wd is the run's scratch
+	// directory, for engines that need to write files before uploading.
+	Backup(ctx context.Context, dumps []collector.Dump, wd *workdir.WorkDir) error
 }
 
 type Constructor func(repo config.Repository) Engine
@@ -73,40 +74,6 @@ func RunCommand(ctx context.Context, r Runner, args []string) error {
 
 	if runErr != nil {
 		return fmt.Errorf("command failed for %s: %w: %s", r.BinPath, runErr, stderr.String())
-	}
-
-	return nil
-}
-
-func Compress(srcPath, dstPath string) (err error) {
-	src, err := os.Open(srcPath) //nolint:gosec // srcPath is derived from the workdir/config, not external input
-	if err != nil {
-		return fmt.Errorf("open %s: %w", srcPath, err)
-	}
-	defer func() {
-		if cerr := src.Close(); cerr != nil {
-			slog.Warn("failed to close source file", "path", srcPath, "error", cerr)
-		}
-	}()
-
-	dst, err := os.Create(dstPath) //nolint:gosec // dstPath is derived from the workdir/config, not external input
-	if err != nil {
-		return fmt.Errorf("create %s: %w", dstPath, err)
-	}
-	defer func() {
-		if cerr := dst.Close(); cerr != nil && err == nil {
-			err = fmt.Errorf("close %s: %w", dstPath, cerr)
-		}
-	}()
-
-	gz := gzip.NewWriter(dst)
-
-	if _, err := io.Copy(gz, src); err != nil {
-		return fmt.Errorf("compress %s: %w", srcPath, err)
-	}
-
-	if err := gz.Close(); err != nil {
-		return fmt.Errorf("finalize gzip for %s: %w", srcPath, err)
 	}
 
 	return nil

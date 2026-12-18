@@ -9,6 +9,7 @@ import (
 	"zyp/internal/collector"
 	"zyp/internal/config"
 	"zyp/internal/engine"
+	"zyp/internal/workdir"
 )
 
 func init() {
@@ -31,8 +32,7 @@ type Runner struct {
 	engine.Runner
 }
 
-func (r Runner) Backup(ctx context.Context, dumps []collector.Dump) error {
-
+func (r Runner) Backup(ctx context.Context, dumps []collector.Dump, _ *workdir.WorkDir) error {
 	// restic backup handles concurrency, so we can just pass all the paths at once.
 	paths := make([]string, len(dumps))
 	for i, dump := range dumps {

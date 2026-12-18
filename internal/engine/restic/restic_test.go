@@ -80,7 +80,7 @@ func TestBackup(t *testing.T) {
 
 			r := newRunner(t, "s3:bucket/repo")
 
-			err := r.Backup(context.Background(), test.dumps)
+			err := r.Backup(context.Background(), test.dumps, nil)
 
 			if (err != nil) != test.wantErr {
 				t.Fatalf("Backup() error = %v, wantErr %v", err, test.wantErr)
