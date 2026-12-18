@@ -58,7 +58,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				if err := createTestSqliteDB(dbPath); err != nil {
 					t.Fatalf("failed to create test sqlite database: %v", err)
 				}
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 		},
 		{
@@ -74,7 +74,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				if err := os.Chtimes(dbPath, wantMirroredMTime, wantMirroredMTime); err != nil {
 					t.Fatalf("chtimes source db: %v", err)
 				}
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 			wantMTime: &wantMirroredMTime,
 		},
@@ -89,7 +89,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 			name: "source path does not exist",
 			setup: func(t *testing.T, _ *workdir.WorkDir) target.Target {
 				dbPath := filepath.Join(t.TempDir(), "missing-dir", "test.db")
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 			wantErr: true,
 		},
@@ -101,7 +101,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 					t.Fatalf("failed to create test sqlite database: %v", err)
 				}
 
-				target := target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				target := target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 
 				stale, err := wd.Path(target.Name, filepath.Base(dbPath))
 				if err != nil {
@@ -139,7 +139,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 			}
 
 			if !test.wantErr {
-				wantPath := filepath.Join(root, target.Name, filepath.Base(target.Source))
+				wantPath := filepath.Join(root, target.ID(), filepath.Base(target.Source))
 				if got.Path != wantPath {
 					t.Errorf("Collect() got path = %v, want %v", got.Path, wantPath)
 				}

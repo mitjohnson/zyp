@@ -46,3 +46,10 @@ providers:
     # Podman doesn't share Docker's default socket path/DOCKER_HOST
     # Requires the podman socket to be enabled: systemctl --user enable --now podman.socket
     socket: unix:///run/user/1000/podman/podman.sock
+
+  # Targets outside containers, listed in YAML files. See targets.example.yaml.
+  file:
+    enabled: false
+    # Set one of:
+    filename: /etc/zyp/targets.yaml
+    # directory: /etc/zyp/targets.d

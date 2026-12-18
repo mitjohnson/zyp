@@ -20,3 +20,8 @@ type Target struct {
 	// Provider specific metadata, ex. docker container ID
 	Meta map[string]string `json:"Meta,omitempty"`
 }
+
+// ID is the target's storage name. Providers are part of it, so they can't clash.
+func (t Target) ID() string {
+	return t.Name + "@" + t.Provider
+}

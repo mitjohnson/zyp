@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	// Registers docker provider
+	// Registers providers
 	_ "zyp/internal/provider/docker"
+	_ "zyp/internal/provider/file"
 
 	"zyp/internal/config"
 	"zyp/internal/provider"

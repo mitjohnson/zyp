@@ -81,7 +81,7 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("postgres uri has no database name")
 	}
 
-	dest, err := wd.Path(t.Name, dbName+".sql")
+	dest, err := wd.Path(t.ID(), dbName+".sql")
 	if err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to prepare scratch path: %w", err)
 	}

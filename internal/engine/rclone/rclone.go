@@ -58,7 +58,7 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 	localPath := dump.Path
 
 	if dump.Target.Compress {
-		compressedPath, err := engine.Compress(ctx, localPath, wd, dump.Target.Name)
+		compressedPath, err := engine.Compress(ctx, localPath, wd, dump.Target.ID())
 		if err != nil {
 			return fmt.Errorf("compress %s: %w", localPath, err)
 		}
@@ -70,7 +70,7 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 		}()
 	}
 
-	args, dest, err := r.copyArgs(localPath, dump.Target.Name)
+	args, dest, err := r.copyArgs(localPath, dump.Target.ID())
 	if err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 	return nil
 }
 
-func (r Runner) copyArgs(localPath, targetName string) (args []string, dest string, err error) {
+func (r Runner) copyArgs(localPath, targetID string) (args []string, dest string, err error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("stat %s: %w", localPath, err)
@@ -92,7 +92,7 @@ func (r Runner) copyArgs(localPath, targetName string) (args []string, dest stri
 		return nil, "", fmt.Errorf("resolve %s: %w", localPath, err)
 	}
 
-	dest = path.Join(r.Repository, targetName, filepath.Base(localPath))
+	dest = path.Join(r.Repository, targetID, filepath.Base(localPath))
 	if info.IsDir() {
 		return []string{"copy", "--links", resolved, dest}, dest, nil
 	}

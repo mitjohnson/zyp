@@ -62,7 +62,7 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("failed to collect journal mode: %w", journalErr)
 	}
 
-	dest, workDirErr := wd.Path(t.Name, filepath.Base(t.Source))
+	dest, workDirErr := wd.Path(t.ID(), filepath.Base(t.Source))
 	if workDirErr != nil {
 		return collector.Dump{}, fmt.Errorf("failed to prepare scratch path: %w", workDirErr)
 	}

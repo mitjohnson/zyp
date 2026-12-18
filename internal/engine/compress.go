@@ -18,7 +18,7 @@ import (
 
 const compressedDir = ".compressed"
 
-func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetName string) (path string, err error) {
+func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetID string) (path string, err error) {
 	file, statErr := os.Stat(src)
 	if statErr != nil {
 		return "", fmt.Errorf("stat %s: %w", src, statErr)
@@ -31,7 +31,7 @@ func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetName s
 		return "", fmt.Errorf("compress %s: not a regular file or directory", src)
 	}
 
-	dest, err := wd.Path(filepath.Join(compressedDir, targetName), name)
+	dest, err := wd.Path(filepath.Join(compressedDir, targetID), name)
 	if err != nil {
 		return "", fmt.Errorf("prepare compressed path: %w", err)
 	}

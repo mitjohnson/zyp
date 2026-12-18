@@ -65,7 +65,7 @@ func (r Runner) Backup(ctx context.Context, dumps []collector.Dump, wd *workdir.
 }
 
 func (r Runner) backupOne(ctx context.Context, dump collector.Dump, wd *workdir.WorkDir) error {
-	args := []string{"backup", "--tag", "zyp", "--tag", dump.Target.Name}
+	args := []string{"backup", "--tag", "zyp", "--tag", dump.Target.ID()}
 
 	path := dump.Path
 	if wd.Contains(path) {

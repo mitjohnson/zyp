@@ -74,7 +74,7 @@ func readCalls(t *testing.T, callLog string) []string {
 const testRepo = "s3:bucket/repo"
 
 func wantCall(name, path string, scratch bool) string {
-	call := "backup --tag zyp --tag " + name
+	call := "backup --tag zyp --tag " + name + "@docker"
 	if scratch {
 		call += " --ignore-inode --ignore-ctime"
 	}
@@ -87,7 +87,7 @@ func scratchDump(t *testing.T, wd *workdir.WorkDir, name string) collector.Dump 
 	if err != nil {
 		t.Fatalf("workdir path: %v", err)
 	}
-	return collector.Dump{Target: target.Target{Name: name}, Path: path}
+	return collector.Dump{Target: target.Target{Name: name, Provider: "docker"}, Path: path}
 }
 
 func inPlaceDir(t *testing.T) string {
@@ -125,7 +125,7 @@ func TestBackup(t *testing.T) {
 			name: "in-place source keeps normal change detection",
 			setup: func(t *testing.T, _ *workdir.WorkDir) ([]collector.Dump, []string) {
 				dir := inPlaceDir(t)
-				d := collector.Dump{Target: target.Target{Name: "uploads"}, Path: dir}
+				d := collector.Dump{Target: target.Target{Name: "uploads", Provider: "docker"}, Path: dir}
 				return []collector.Dump{d}, []string{wantCall("uploads", dir, false)}
 			},
 		},
@@ -134,7 +134,7 @@ func TestBackup(t *testing.T) {
 			setup: func(t *testing.T, wd *workdir.WorkDir) ([]collector.Dump, []string) {
 				db := scratchDump(t, wd, "app-db")
 				dir := inPlaceDir(t)
-				dumps := []collector.Dump{db, {Target: target.Target{Name: "uploads"}, Path: dir}}
+				dumps := []collector.Dump{db, {Target: target.Target{Name: "uploads", Provider: "docker"}, Path: dir}}
 				calls := []string{wantCall("app-db", db.Path, true), wantCall("uploads", dir, false)}
 				return dumps, calls
 			},
@@ -147,7 +147,7 @@ func TestBackup(t *testing.T) {
 				if err := os.Symlink(dir, link); err != nil {
 					t.Fatalf("symlink: %v", err)
 				}
-				d := collector.Dump{Target: target.Target{Name: "uploads"}, Path: link}
+				d := collector.Dump{Target: target.Target{Name: "uploads", Provider: "docker"}, Path: link}
 				return []collector.Dump{d}, []string{wantCall("uploads", dir, false)}
 			},
 		},
@@ -155,7 +155,7 @@ func TestBackup(t *testing.T) {
 			name: "missing source fails without running restic",
 			setup: func(t *testing.T, _ *workdir.WorkDir) ([]collector.Dump, []string) {
 				missing := filepath.Join(t.TempDir(), "missing")
-				return []collector.Dump{{Target: target.Target{Name: "gone"}, Path: missing}}, nil
+				return []collector.Dump{{Target: target.Target{Name: "gone", Provider: "docker"}, Path: missing}}, nil
 			},
 			wantErr:         true,
 			wantErrContains: []string{"restic backup gone"},
