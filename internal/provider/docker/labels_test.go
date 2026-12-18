@@ -218,6 +218,7 @@ func TestParseLabels(t *testing.T) {
 					Name:   "test-container",
 					Kind:   target.KindSQLite,
 					Source: "/srv/prod/vaultwarden/data/db.sqlite3",
+					Root:   "/srv/prod/vaultwarden/data",
 					Meta:   map[string]string{"docker.containerID": testContainerID},
 				},
 			},
@@ -237,6 +238,7 @@ func TestParseLabels(t *testing.T) {
 					Name:   "vaultwarden-db",
 					Kind:   target.KindSQLite,
 					Source: "/srv/prod/vaultwarden/data/db.sqlite3",
+					Root:   "/srv/prod/vaultwarden/data",
 					Meta:   map[string]string{"docker.containerID": testContainerID},
 				},
 			},
@@ -626,10 +628,10 @@ func TestParseLabels_Groups(t *testing.T) {
 		return m
 	}
 	sqlite := func(name, group string) target.Target {
-		return target.Target{Name: name, Kind: target.KindSQLite, Source: "/srv/app/data/app.db", Meta: meta(group)}
+		return target.Target{Name: name, Kind: target.KindSQLite, Source: "/srv/app/data/app.db", Root: "/srv/app/data", Meta: meta(group)}
 	}
 	files := func(name, group string) target.Target {
-		return target.Target{Name: name, Kind: target.KindFile, Source: "/srv/app/data/uploads", Meta: meta(group)}
+		return target.Target{Name: name, Kind: target.KindFile, Source: "/srv/app/data/uploads", Root: "/srv/app/data", Meta: meta(group)}
 	}
 	withRepo := func(t target.Target, repo string, compress bool) target.Target {
 		t.Repository, t.Compress = repo, compress
@@ -870,6 +872,7 @@ func TestParseLabels_Sources(t *testing.T) {
 		labels     map[string]string
 		mounts     []container.MountPoint
 		wantSource string
+		wantRoot   string
 		wantErrMsg string
 	}{
 		{
@@ -877,24 +880,28 @@ func TestParseLabels_Sources(t *testing.T) {
 			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads/photos"},
 			mounts:     nested,
 			wantSource: "/srv/uploads/photos",
+			wantRoot:   "/srv/uploads",
 		},
 		{
 			name:       "nested mounts in the other order",
 			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads/photos"},
 			mounts:     []container.MountPoint{nested[1], nested[0]},
 			wantSource: "/srv/uploads/photos",
+			wantRoot:   "/srv/uploads",
 		},
 		{
 			name:       "a path beside the inner mount stays on the outer one",
 			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "sqlite", "zyp.file-path": "/data/app.db"},
 			mounts:     nested,
 			wantSource: "/srv/data/app.db",
+			wantRoot:   "/srv/data",
 		},
 		{
 			name:       "the inner mount's own path",
 			labels:     map[string]string{"zyp.enable": "true", "zyp.kind": "file", "zyp.file-path": "/data/uploads"},
 			mounts:     nested,
 			wantSource: "/srv/uploads",
+			wantRoot:   "/srv/uploads",
 		},
 		{
 			name:       "postgresql:// is accepted",
@@ -956,8 +963,8 @@ func TestParseLabels_Sources(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("ok = %v, err = %v, want a target", ok, err)
 			}
-			if got.Source != test.wantSource {
-				t.Errorf("Source = %q, want %q", got.Source, test.wantSource)
+			if got.Source != test.wantSource || got.Root != test.wantRoot {
+				t.Errorf("Source, Root = %q, %q, want %q, %q", got.Source, got.Root, test.wantSource, test.wantRoot)
 			}
 		})
 	}

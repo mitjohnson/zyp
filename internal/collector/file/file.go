@@ -23,7 +23,11 @@ func (s *Collector) Collect(_ context.Context, t target.Target, _ *workdir.WorkD
 		return collector.Dump{}, fmt.Errorf("invalid target kind: %s", t.Kind)
 	}
 
-	file, statErr := os.Stat(t.Source)
+	resolved, err := target.ResolveIn(t.Source, t.Root)
+	if err != nil {
+		return collector.Dump{}, fmt.Errorf("resolve %s: %w", t.Source, err)
+	}
+	file, statErr := os.Stat(resolved)
 	if statErr != nil {
 		return collector.Dump{}, fmt.Errorf("stat %s: %w", t.Source, statErr)
 	}

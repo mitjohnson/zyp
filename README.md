@@ -226,7 +226,9 @@ as the labels, without the `zyp.` prefix, except `name` (the key is the name)
 and `pg-container` (Docker only). See
 [`targets.example.yaml`](targets.example.yaml).
 
-- `file-path` is a path on the host, and must be absolute.
+- `file-path` is a path on the host, and must be absolute. Unlike a label's
+  path, it may lead through symlinks anywhere on the host: the targets file is
+  yours, so zyp trusts it.
 - Postgres is always dumped with `pg_dump` on the host, so the host and port
   in `pg-uri` must be reachable from where zyp runs.
 - Relative `filename` and `directory` paths are relative to the directory zyp

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
-	"path/filepath"
 	"sync"
 
 	"golang.org/x/sync/errgroup"
@@ -14,6 +13,7 @@ import (
 	"zyp/internal/collector"
 	"zyp/internal/config"
 	"zyp/internal/engine"
+	"zyp/internal/target"
 	"zyp/internal/workdir"
 )
 
@@ -75,7 +75,7 @@ func (r Runner) backupOne(ctx context.Context, dump collector.Dump, wd *workdir.
 		args = append(args, "--ignore-inode", "--ignore-ctime")
 	} else {
 		// An in-place source keeps its inode and ctime
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := target.ResolveIn(path, dump.Target.Root)
 		if err != nil {
 			return fmt.Errorf("restic backup %s: resolve %s: %w", dump.Target.Name, path, err)
 		}

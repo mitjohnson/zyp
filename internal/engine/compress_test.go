@@ -289,7 +289,7 @@ func TestCompress(t *testing.T) {
 			srcDir := filepath.Dir(src)
 			before := listDir(t, srcDir)
 
-			got, err := Compress(ctx, src, wd, "target")
+			got, err := Compress(ctx, src, filepath.Base(src), wd, "target")
 			if test.wantErr {
 				if err == nil {
 					t.Fatal("Compress() error = nil, want error")
@@ -326,7 +326,7 @@ func TestCompress(t *testing.T) {
 			// the source, updating access times, which must not leak in.
 			firstBytes, firstMTime := readOutput(t, got)
 			wd2, _ := openWorkDir(t)
-			again, err := Compress(ctx, src, wd2, "target")
+			again, err := Compress(ctx, src, filepath.Base(src), wd2, "target")
 			if err != nil {
 				t.Fatalf("second Compress() error = %v", err)
 			}

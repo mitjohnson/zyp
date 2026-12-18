@@ -153,6 +153,7 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 	}
 
 	source := spec.Source
+	var root string
 	if schema.SourceType == target.SourcePath {
 		source = ""
 		matched := ""
@@ -162,6 +163,7 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 			}
 			if spec.Source == mount.Destination || strings.HasPrefix(spec.Source, mount.Destination+"/") {
 				matched = mount.Destination
+				root = mount.Source
 				source = mount.Source + strings.TrimPrefix(spec.Source, mount.Destination)
 			}
 		}
@@ -184,5 +186,10 @@ func parseGroup(containerName, containerID, group string, values map[string]stri
 		meta["docker."+execContainerKey] = execContainer
 	}
 
-	return spec.Build(name, source, meta)
+	t, err := spec.Build(name, source, meta)
+	if err != nil {
+		return target.Target{}, err
+	}
+	t.Root = root
+	return t, nil
 }

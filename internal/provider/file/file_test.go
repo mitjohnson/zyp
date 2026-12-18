@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"zyp/internal/target"
 
@@ -184,6 +186,8 @@ func TestDiscoverDirectory(t *testing.T) {
 		name      string
 		files     map[string]string
 		dirs      []string
+		fifos     []string
+		links     map[string]string
 		wantNames []string
 		wantErrs  []string
 	}{
@@ -204,6 +208,28 @@ func TestDiscoverDirectory(t *testing.T) {
 			wantErrs: []string{`target name "photos" is used in DIR/one.yaml, DIR/two.yaml; skipping all of them`},
 		},
 		{
+			name:      "a FIFO named like a targets file errors instead of hanging",
+			files:     map[string]string{"one.yaml": photos},
+			fifos:     []string{"pipe.yaml"},
+			wantNames: []string{"photos"},
+			wantErrs:  []string{"DIR/pipe.yaml is not a regular file"},
+		},
+		{
+			name:      "a symlinked targets file is read, as in Kubernetes ConfigMap mounts",
+			files:     map[string]string{"..data/one.yaml": photos},
+			dirs:      []string{"..data"},
+			links:     map[string]string{"one.yaml": "..data/one.yaml"},
+			wantNames: []string{"photos"},
+		},
+		{
+			name:      "a .yaml symlink to a directory errors",
+			files:     map[string]string{"one.yaml": photos},
+			dirs:      []string{"elsewhere"},
+			links:     map[string]string{"two.yaml": "elsewhere"},
+			wantNames: []string{"photos"},
+			wantErrs:  []string{"DIR/two.yaml is not a regular file"},
+		},
+		{
 			name:      "a bad file doesn't block the others",
 			files:     map[string]string{"one.yaml": photos, "two.yaml": "targets: ["},
 			wantNames: []string{"photos"},
@@ -214,18 +240,44 @@ func TestDiscoverDirectory(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for name, content := range test.files {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
 			for _, name := range test.dirs {
 				if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
+			for name, content := range test.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range test.fifos {
+				if err := syscall.Mkfifo(filepath.Join(dir, name), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, to := range test.links {
+				if err := os.Symlink(filepath.Join(dir, to), filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-			got, err := (&Provider{directory: dir}).Discover(context.Background())
+			type result struct {
+				targets []target.Target
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() {
+				targets, err := (&Provider{directory: dir}).Discover(context.Background())
+				done <- result{targets, err}
+			}()
+			var got []target.Target
+			var err error
+			select {
+			case r := <-done:
+				got, err = r.targets, r.err
+			case <-time.After(5 * time.Second):
+				t.Fatal("Discover() hung")
+			}
 
 			var names []string
 			for _, tgt := range got {

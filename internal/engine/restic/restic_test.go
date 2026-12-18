@@ -152,6 +152,44 @@ func TestBackup(t *testing.T) {
 			},
 		},
 		{
+			name: "symlink inside root is followed",
+			setup: func(t *testing.T, _ *workdir.WorkDir) ([]collector.Dump, []string) {
+				root := inPlaceDir(t)
+				dir := filepath.Join(root, "uploads")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				link := filepath.Join(root, "link")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Fatal(err)
+				}
+				d := collector.Dump{Target: target.Target{Name: "uploads", Provider: "docker", Root: root}, Path: link}
+				return []collector.Dump{d}, []string{wantCall("uploads", dir, false)}
+			},
+		},
+		{
+			name: "symlink out of root fails without running restic",
+			setup: func(t *testing.T, _ *workdir.WorkDir) ([]collector.Dump, []string) {
+				root := inPlaceDir(t)
+				link := filepath.Join(root, "uploads")
+				if err := os.Symlink(inPlaceDir(t), link); err != nil {
+					t.Fatal(err)
+				}
+				d := collector.Dump{Target: target.Target{Name: "uploads", Provider: "docker", Root: root}, Path: link}
+				return []collector.Dump{d}, nil
+			},
+			wantErr:         true,
+			wantErrContains: []string{"restic backup uploads", "outside"},
+		},
+		{
+			name: "root doesn't apply to scratch dumps",
+			setup: func(t *testing.T, wd *workdir.WorkDir) ([]collector.Dump, []string) {
+				d := scratchDump(t, wd, "app-db")
+				d.Target.Root = inPlaceDir(t)
+				return []collector.Dump{d}, []string{wantCall("app-db", d.Path, true)}
+			},
+		},
+		{
 			name: "missing source fails without running restic",
 			setup: func(t *testing.T, _ *workdir.WorkDir) ([]collector.Dump, []string) {
 				missing := filepath.Join(t.TempDir(), "missing")

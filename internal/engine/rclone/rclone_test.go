@@ -269,3 +269,74 @@ func TestBackup_MissingSource(t *testing.T) {
 		t.Fatal("Backup() error = nil, want error for a missing source")
 	}
 }
+
+func TestBackup_Root(t *testing.T) {
+	tests := []struct {
+		name     string
+		compress bool
+		escape   bool
+		scratch  bool
+		wantDest string
+	}{
+		{name: "symlink inside root", wantDest: "remote:bucket/app@docker/link"},
+		{name: "scratch dump outside root", scratch: true, wantDest: "remote:bucket/app@docker/app.db"},
+		{name: "symlink inside root, compressed", compress: true, wantDest: "remote:bucket/app@docker/link.tar.gz"},
+		{name: "symlink out of root", escape: true},
+		{name: "symlink out of root, compressed", compress: true, escape: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			doneLog := filepath.Join(t.TempDir(), "done.log")
+			t.Setenv("HELPER_DONE_LOG", doneLog)
+
+			root := resolvedTempDir(t)
+			dest := filepath.Join(root, "uploads")
+			if test.escape {
+				dest = resolvedTempDir(t)
+			} else if err := os.Mkdir(dest, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(root, "link")
+			if err := os.Symlink(dest, link); err != nil {
+				t.Fatal(err)
+			}
+
+			wd, _ := openWorkDir(t)
+			d := collector.Dump{Target: target.Target{Name: "app", Provider: "docker", Root: root, Compress: test.compress}, Path: link}
+			if test.scratch {
+				scratch, err := wd.Path("app@docker", "app.db")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(scratch, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				d.Path = scratch
+			}
+			err := newRunner(t, "remote:bucket").Backup(context.Background(), []collector.Dump{d}, wd)
+
+			_, logErr := os.Stat(doneLog)
+			ran := logErr == nil
+			if test.escape {
+				if err == nil || !strings.Contains(err.Error(), "outside") {
+					t.Errorf("Backup() error = %v, want an outside-root error", err)
+				}
+				if ran {
+					t.Error("rclone ran for a source outside its root")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Backup() error = %v", err)
+			}
+			logged, err := os.ReadFile(doneLog)
+			if err != nil {
+				t.Fatalf("rclone didn't run: %v", err)
+			}
+			if fields := strings.Fields(string(logged)); len(fields) == 0 || fields[len(fields)-1] != test.wantDest {
+				t.Errorf("rclone call = %q, want it to upload to %s", logged, test.wantDest)
+			}
+		})
+	}
+}

@@ -18,25 +18,27 @@ import (
 
 const compressedDir = ".compressed"
 
-func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetID string) (path string, err error) {
+// Compress names its output, and a directory's top-level tar entry, after name
+// rather than src, so a resolved symlink keeps the link's name.
+func Compress(ctx context.Context, src, name string, wd *workdir.WorkDir, targetID string) (path string, err error) {
 	file, statErr := os.Stat(src)
 	if statErr != nil {
 		return "", fmt.Errorf("stat %s: %w", src, statErr)
 	}
 
-	name := filepath.Base(src) + ".gz"
+	outName := name + ".gz"
 	if file.IsDir() {
-		name = filepath.Base(src) + ".tar.gz"
+		outName = name + ".tar.gz"
 	} else if !file.Mode().IsRegular() {
 		return "", fmt.Errorf("compress %s: not a regular file or directory", src)
 	}
 
-	dest, err := wd.Path(filepath.Join(compressedDir, targetID), name)
+	dest, err := wd.Path(filepath.Join(compressedDir, targetID), outName)
 	if err != nil {
 		return "", fmt.Errorf("prepare compressed path: %w", err)
 	}
 
-	if compressErr := writeCompressed(ctx, src, dest, file.IsDir()); compressErr != nil {
+	if compressErr := writeCompressed(ctx, src, name, dest, file.IsDir()); compressErr != nil {
 		if rmErr := os.Remove(dest); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			slog.Warn("failed to remove partial compressed file", "path", dest, "error", rmErr)
 		}
@@ -50,7 +52,7 @@ func Compress(ctx context.Context, src string, wd *workdir.WorkDir, targetID str
 	return dest, nil
 }
 
-func writeCompressed(ctx context.Context, src, dest string, isDir bool) (err error) {
+func writeCompressed(ctx context.Context, src, name, dest string, isDir bool) (err error) {
 	//nolint:gosec // dest is derived from the workdir, not external input
 	out, err := os.Create(dest)
 	if err != nil {
@@ -66,7 +68,7 @@ func writeCompressed(ctx context.Context, src, dest string, isDir bool) (err err
 
 	if isDir {
 		tw := tar.NewWriter(gz)
-		if tarWriteErr := writeTar(ctx, tw, src); tarWriteErr != nil {
+		if tarWriteErr := writeTar(ctx, tw, src, name); tarWriteErr != nil {
 			return tarWriteErr
 		}
 		if tarCloseErr := tw.Close(); tarCloseErr != nil {
@@ -100,13 +102,11 @@ func copyFile(w io.Writer, src string) (err error) {
 	return nil
 }
 
-func writeTar(ctx context.Context, tw *tar.Writer, src string) error {
+func writeTar(ctx context.Context, tw *tar.Writer, src, base string) error {
 	root, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", src, err)
 	}
-	base := filepath.Base(src)
-
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("walk %s: %w", path, walkErr)

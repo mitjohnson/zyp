@@ -73,6 +73,36 @@ func TestCollect(t *testing.T) {
 			},
 		},
 		{
+			name: "symlink inside root",
+			setup: func(t *testing.T) target.Target {
+				root := t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, "real.conf"), []byte("x"), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				link := filepath.Join(root, "link.conf")
+				if err := os.Symlink(filepath.Join(root, "real.conf"), link); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+				tgt := fileTarget(link)
+				tgt.Root = root
+				return tgt
+			},
+		},
+		{
+			name: "symlink out of root",
+			setup: func(t *testing.T) target.Target {
+				root := t.TempDir()
+				link := filepath.Join(root, "link")
+				if err := os.Symlink(t.TempDir(), link); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+				tgt := fileTarget(link)
+				tgt.Root = root
+				return tgt
+			},
+			wantErr: true,
+		},
+		{
 			name: "symlink to directory",
 			setup: func(t *testing.T) target.Target {
 				dir := t.TempDir()

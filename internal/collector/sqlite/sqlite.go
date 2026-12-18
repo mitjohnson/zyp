@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,7 +47,14 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("invalid target kind: %s", t.Kind)
 	}
 
-	con, connErr := sql.Open("sqlite", "file:"+t.Source+"?mode=ro")
+	source, err := target.ResolveIn(t.Source, t.Root)
+	if err != nil {
+		return collector.Dump{}, fmt.Errorf("resolve %s: %w", t.Source, err)
+	}
+
+	// SQLite reads ?, # and %XX in a file: URI, so the path must be escaped.
+	dsn := (&url.URL{Scheme: "file", Path: source, RawQuery: "mode=ro"}).String()
+	con, connErr := sql.Open("sqlite", dsn)
 	if connErr != nil {
 		return collector.Dump{}, fmt.Errorf("failed to open sqlite database: %w", connErr)
 	}
@@ -73,9 +81,9 @@ func (s *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 	}
 
 	// in wal mode, we should consider the wal's mtime to avoid skipping updates
-	mtime := t.Source
+	mtime := source
 	if strings.EqualFold(mode, "wal") {
-		mtime = getNewestMtime(t.Source, t.Source+"-wal")
+		mtime = getNewestMtime(source, source+"-wal")
 	}
 
 	if mtimeErr := workdir.MirrorSourceMTime(dest, mtime); mtimeErr != nil {
