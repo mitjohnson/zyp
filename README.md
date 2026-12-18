@@ -295,12 +295,13 @@ go vet ./...
 go test -race ./...
 ```
 
-Releases are built by [GoReleaser](https://goreleaser.com) when a `v*` tag is
-pushed:
-
-```sh
-git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
-```
+Feature branches are squash-merged into `main` with
+[conventional commit](https://www.conventionalcommits.org) PR titles.
+[release-please](https://github.com/googleapis/release-please) keeps a
+release PR open that collects them: it bumps the version and updates
+`CHANGELOG.md`. Merging the release PR tags the version and creates the
+GitHub release, and [GoReleaser](https://goreleaser.com) builds the archives
+and attaches them to it.
 
 To try a release build locally without publishing:
 `goreleaser release --snapshot --clean`.
