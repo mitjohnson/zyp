@@ -14,6 +14,7 @@ import (
 	"zyp/internal/collector"
 	"zyp/internal/config"
 	"zyp/internal/engine"
+	"zyp/internal/target"
 	"zyp/internal/workdir"
 )
 
@@ -56,13 +57,22 @@ func (r Runner) Backup(ctx context.Context, dumps []collector.Dump, wd *workdir.
 
 func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdir.WorkDir) error {
 	localPath := dump.Path
+	var root string
+	if !wd.Contains(localPath) {
+		root = dump.Target.Root
+	}
 
 	if dump.Target.Compress {
-		compressedPath, err := engine.Compress(ctx, localPath, wd, dump.Target.Name)
+		resolved, err := target.ResolveIn(localPath, root)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", localPath, err)
+		}
+		compressedPath, err := engine.Compress(ctx, resolved, filepath.Base(localPath), wd, dump.Target.ID())
 		if err != nil {
 			return fmt.Errorf("compress %s: %w", localPath, err)
 		}
 		localPath = compressedPath
+		root = ""
 		defer func() {
 			if rmErr := os.Remove(compressedPath); rmErr != nil {
 				slog.Warn("failed to remove temporary compressed file", "path", compressedPath, "error", rmErr)
@@ -70,7 +80,7 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 		}()
 	}
 
-	args, dest, err := r.copyArgs(localPath, dump.Target.Name)
+	args, dest, err := r.copyArgs(localPath, root, dump.Target.ID())
 	if err != nil {
 		return err
 	}
@@ -81,18 +91,17 @@ func (r Runner) processDump(ctx context.Context, dump collector.Dump, wd *workdi
 	return nil
 }
 
-func (r Runner) copyArgs(localPath, targetName string) (args []string, dest string, err error) {
-	info, err := os.Stat(localPath)
+func (r Runner) copyArgs(localPath, root, targetID string) (args []string, dest string, err error) {
+	resolved, err := target.ResolveIn(localPath, root)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve %s: %w", localPath, err)
+	}
+	info, err := os.Stat(resolved)
 	if err != nil {
 		return nil, "", fmt.Errorf("stat %s: %w", localPath, err)
 	}
 
-	resolved, err := filepath.EvalSymlinks(localPath)
-	if err != nil {
-		return nil, "", fmt.Errorf("resolve %s: %w", localPath, err)
-	}
-
-	dest = path.Join(r.Repository, targetName, filepath.Base(localPath))
+	dest = path.Join(r.Repository, targetID, filepath.Base(localPath))
 	if info.IsDir() {
 		return []string{"copy", "--links", resolved, dest}, dest, nil
 	}

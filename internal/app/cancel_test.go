@@ -33,8 +33,11 @@ func (c cancellingCollector) Collect(ctx context.Context, t target.Target, _ *wo
 
 const testKind target.Kind = "cancel-test"
 
-func registerCancellingCollector(c cancellingCollector) {
-	collector.Register(testKind, func([]provider.Provider) collector.Collector { return c })
+// Kinds can only be registered once, so each test swaps in its own collector.
+var currentCollector cancellingCollector
+
+func init() {
+	collector.Register(testKind, target.KindSchema{SourceKey: "path", SourceType: target.SourcePath}, func([]provider.Provider) collector.Collector { return currentCollector })
 }
 
 func TestCollectDumpsCancellation(t *testing.T) {
@@ -49,7 +52,7 @@ func TestCollectDumpsCancellation(t *testing.T) {
 		var calls []string
 		ctx, cancel := context.WithCancelCause(context.Background())
 		cancel(errStop)
-		registerCancellingCollector(cancellingCollector{calls: &calls, cancel: cancel})
+		currentCollector = cancellingCollector{calls: &calls, cancel: cancel}
 
 		dumps, err := collectDumps(ctx, targets, nil, nil)
 
@@ -65,7 +68,7 @@ func TestCollectDumpsCancellation(t *testing.T) {
 		var calls []string
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
-		registerCancellingCollector(cancellingCollector{calls: &calls, cancelOn: "second", cancel: cancel, cause: errStop})
+		currentCollector = cancellingCollector{calls: &calls, cancelOn: "second", cancel: cancel, cause: errStop}
 
 		dumps, err := collectDumps(ctx, targets, nil, nil)
 

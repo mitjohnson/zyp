@@ -1,0 +1,24 @@
+# Targets for the file provider. Point providers.file.filename at this file,
+# or put it in providers.file.directory.
+#
+# Each key under targets is the target's name.
+# It usually holds passwords so chmod 600 it.
+targets:
+  # A file or directory on the host. file-path must be absolute.
+  photos:
+    kind: file
+    file-path: /srv/photos
+    repository: offsite
+    compress: true
+
+  # A SQLite database on the host
+  notes-db:
+    kind: sqlite
+    file-path: /var/lib/notes/notes.db
+
+  # A Postgres database, dumped with pg_dump on the host, so it must be
+  # reachable from here.
+  billing-db:
+    kind: postgres
+    pg-uri: postgres://backup:<password>@db.internal:5432/billing
+    pg-restrict-key: billing

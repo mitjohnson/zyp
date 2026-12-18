@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +60,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				if err := createTestSqliteDB(dbPath); err != nil {
 					t.Fatalf("failed to create test sqlite database: %v", err)
 				}
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 		},
 		{
@@ -74,7 +76,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 				if err := os.Chtimes(dbPath, wantMirroredMTime, wantMirroredMTime); err != nil {
 					t.Fatalf("chtimes source db: %v", err)
 				}
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 			wantMTime: &wantMirroredMTime,
 		},
@@ -89,7 +91,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 			name: "source path does not exist",
 			setup: func(t *testing.T, _ *workdir.WorkDir) target.Target {
 				dbPath := filepath.Join(t.TempDir(), "missing-dir", "test.db")
-				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				return target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 			},
 			wantErr: true,
 		},
@@ -101,7 +103,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 					t.Fatalf("failed to create test sqlite database: %v", err)
 				}
 
-				target := target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath}
+				target := target.Target{Name: "test-sqlite", Kind: target.KindSQLite, Source: dbPath, Provider: "docker"}
 
 				stale, err := wd.Path(target.Name, filepath.Base(dbPath))
 				if err != nil {
@@ -139,7 +141,7 @@ func TestSqliteCollector_Collect(t *testing.T) {
 			}
 
 			if !test.wantErr {
-				wantPath := filepath.Join(root, target.Name, filepath.Base(target.Source))
+				wantPath := filepath.Join(root, target.ID(), filepath.Base(target.Source))
 				if got.Path != wantPath {
 					t.Errorf("Collect() got path = %v, want %v", got.Path, wantPath)
 				}
@@ -153,6 +155,105 @@ func TestSqliteCollector_Collect(t *testing.T) {
 						t.Errorf("scratch file mtime = %v, want %v", info.ModTime(), *test.wantMTime)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestCollect_URICharactersInPath(t *testing.T) {
+	tests := []struct {
+		name           string
+		dbName         string
+		source         func(dir string) string
+		wantErrContain string
+	}{
+		{
+			name:           "percent-encoded .. doesn't climb out of the directory",
+			dbName:         "real.db",
+			source:         func(dir string) string { return filepath.Join(dir, "sub") + "/%2e%2e/real.db" },
+			wantErrContain: "no such file or directory",
+		},
+		{
+			name:   "?, # and % are part of the file name",
+			dbName: "a?mode=rwc#b%41.db",
+			source: func(dir string) string { return filepath.Join(dir, "a?mode=rwc#b%41.db") },
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := createTestSqliteDB((&url.URL{Scheme: "file", Path: filepath.Join(dir, test.dbName)}).String()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, test.dbName)); err != nil {
+				t.Fatalf("test database wasn't created where expected: %v", err)
+			}
+
+			dump, err := (&Collector{}).Collect(context.Background(), sqliteTarget(test.source(dir)), openWorkDir(t))
+
+			if test.wantErrContain != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErrContain) {
+					t.Fatalf("Collect() error = %v, want it to contain %q", err, test.wantErrContain)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Collect() error = %v", err)
+			}
+			conn, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dump.Path}).String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			var tables int
+			if err := conn.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'test'").Scan(&tables); err != nil || tables != 1 {
+				t.Errorf("dump has %d test tables (err %v), want 1: the wrong database was read", tables, err)
+			}
+		})
+	}
+}
+
+func TestCollect_Root(t *testing.T) {
+	tests := []struct {
+		name    string
+		escape  bool
+		wantErr string
+	}{
+		{name: "symlink inside root"},
+		{name: "symlink out of root", escape: true, wantErr: "outside"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			db := filepath.Join(root, "real.db")
+			if test.escape {
+				db = filepath.Join(outside, "secret.db")
+			}
+			if err := createTestSqliteDB(db); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(root, "app.db")
+			if err := os.Symlink(db, link); err != nil {
+				t.Fatal(err)
+			}
+			tgt := sqliteTarget(link)
+			tgt.Root = root
+
+			_, err := (&Collector{}).Collect(context.Background(), tgt, openWorkDir(t))
+
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Errorf("Collect() error = %v, want it to contain %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("Collect() error = %v", err)
 			}
 		})
 	}

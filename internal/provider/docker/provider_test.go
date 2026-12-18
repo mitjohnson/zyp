@@ -425,6 +425,7 @@ func TestDockerProvider(t *testing.T) {
 					Name:   "my-container-2",
 					Kind:   target.KindSQLite,
 					Source: "/mnt/data/db.sqlite",
+					Root:   "/mnt/data",
 					Meta:   map[string]string{"docker.containerID": "0987654321"},
 				},
 			},

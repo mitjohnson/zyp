@@ -32,11 +32,10 @@ var discoverCmd = &cobra.Command{
 			return context.Cause(ctx)
 		}
 
-		// A postgres source is its connection URI, usually with a password
-		// in it: mask that before printing.
+		// URI sources usually hold a password: mask it before printing.
 		for _, targets := range discovered {
 			for i, t := range targets {
-				if t.Kind != target.KindPostgres {
+				if schema, _ := target.LookupKind(t.Kind); schema.SourceType != target.SourceURI {
 					continue
 				}
 				if u, err := url.Parse(t.Source); err == nil {

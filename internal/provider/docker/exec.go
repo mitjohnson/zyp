@@ -6,11 +6,18 @@ import (
 	"fmt"
 	"io"
 
+	"zyp/internal/target"
+
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
-func (p *Provider) Exec(ctx context.Context, containerID string, cmd []string, env []string, stdout io.Writer) error {
+func (p *Provider) Exec(ctx context.Context, t target.Target, cmd []string, env []string, stdout io.Writer) error {
+	containerID := t.Meta["docker.containerID"]
+	if containerID == "" {
+		return fmt.Errorf("target %s has no container to run in", t.Name)
+	}
+
 	created, createExecErr := p.cli.ContainerExecCreate(ctx, containerID, container.ExecOptions{
 		Cmd:          cmd,
 		Env:          env,

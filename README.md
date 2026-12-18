@@ -3,11 +3,14 @@
 zyp backs up the databases behind your containers. Add a few labels to a
 container, and zyp finds it, makes a consistent dump, and hands that dump
 to [restic](https://restic.net) or [rclone](https://rclone.org) for storage.
+Anything that isn't in a container, such as host files or a database on
+another machine, can be listed in a targets file instead.
 
 ```
 discover  ->  collect  ->  back up
 (docker      (pg_dump,     (restic / rclone,
- labels)      VACUUM INTO)  one or more repositories)
+ labels,      VACUUM INTO)  one or more repositories)
+ files)
 ```
 
 - **Labels, not lists.** Backup settings live on the container they belong
@@ -25,9 +28,11 @@ discover  ->  collect  ->  back up
 | ---------- | ----------------------------------------------------------------------------------- |
 | `postgres` | `pg_dump` run inside the database container, falling back to `pg_dump` on the host  |
 | `sqlite`   | Read-only `VACUUM INTO` a scratch copy, read from the volume's path on the host     |
+| `file`     | A file or directory, backed up in place                                             |
 
 Containers are discovered through the Docker API. Podman works through its
-Docker-compatible socket.
+Docker-compatible socket. Targets outside containers come from
+[targets files](#targets-from-files).
 
 ## Install
 
@@ -121,10 +126,10 @@ container with any `zyp.*` label must set `zyp.enable`, and a container with
 an unknown label, or a label that doesn't apply to its kind, is reported as
 an error.
 
-Target names must be unique, because a target's name picks the folder its
-dumps go to. If two targets end up with the same name (through
-`zyp.name`, or a `zyp.name` that matches another container's name), both are
-reported as errors and neither is backed up.
+Target names must be unique among containers, because a target's name picks
+where its dumps go (see [Engines](#engines)). If two targets end up with the
+same name (through `zyp.name`, or a `zyp.name` that matches another
+container's name), both are reported as errors and neither is backed up.
 
 Only running containers are discovered.
 
@@ -187,6 +192,55 @@ the database read-only from there. zyp therefore needs read access to Docker's
 volume storage (for example `/var/lib/docker/volumes`), which usually means
 running it as root.
 
+## Targets from files
+
+For anything not in a container, such as host files, a Postgres or SQLite on
+the host, or a database on another machine, list targets in a YAML file and
+turn on the file provider in `zyp.yaml`:
+
+```yaml
+providers:
+  file:
+    enabled: true
+    filename: /etc/zyp/targets.yaml
+    # or, to read every *.yaml and *.yml file in a directory:
+    # directory: /etc/zyp/targets.d
+```
+
+```yaml
+# /etc/zyp/targets.yaml
+targets:
+  photos:
+    kind: file
+    file-path: /srv/photos
+    repository: offsite
+    compress: true
+
+  billing-db:
+    kind: postgres
+    pg-uri: postgres://backup:secret@db.internal:5432/billing
+```
+
+Each key under `targets` is the target's name. A target takes the same keys
+as the labels, without the `zyp.` prefix, except `name` (the key is the name)
+and `pg-container` (Docker only). See
+[`targets.example.yaml`](targets.example.yaml).
+
+- `file-path` is a path on the host, and must be absolute. Unlike a label's
+  path, it may lead through symlinks anywhere on the host: the targets file is
+  yours, so zyp trusts it.
+- Postgres is always dumped with `pg_dump` on the host, so the host and port
+  in `pg-uri` must be reachable from where zyp runs.
+- Relative `filename` and `directory` paths are relative to the directory zyp
+  runs in.
+- A targets file usually holds database passwords: `chmod 600` it, like
+  `zyp.yaml`.
+
+zyp is strict about targets files too. An unknown key, or one that doesn't
+apply to the target's kind, is an error for that target. A file that isn't
+valid YAML is an error for the whole file. With `directory`, a name used in
+two files is an error, and neither target is backed up.
+
 ## Configuration
 
 zyp reads `zyp.yaml` from the current directory, or the path given with
@@ -218,6 +272,9 @@ providers:
     enabled: true
     # Optional. Defaults to DOCKER_HOST, then the standard socket.
     # socket: unix:///run/user/1000/podman/podman.sock
+  file:
+    enabled: true
+    filename: /etc/zyp/targets.yaml
 ```
 
 | Key                 | Description                                                                         |
@@ -226,6 +283,7 @@ providers:
 | `timeout`           | Go duration (`90m`, `6h`) for the whole run. Defaults to `6h`.                      |
 | `repositories.<n>`  | `engine` (`restic` or `rclone`), `remote`, and `env` passed to that engine.        |
 | `providers.docker`  | `enabled`, and an optional `socket`.                                                |
+| `providers.file`    | `enabled`, and one of `filename` or `directory`.                                    |
 
 Each repository's `env` is set only for that repository's restic or rclone
 process, so credentials for one remote are never visible to another. Use it
@@ -234,14 +292,19 @@ for anything the engine reads from the environment, such as
 
 ### Engines
 
-**restic** runs one `restic backup` per target, tagged `zyp` and the
-target's name, so each target gets its own snapshots with full history. A
-target's path stays the same from run to run, so restic only reads what
-changed. 
+Dumps are stored under `<name>@<provider>`, such as `app-db@docker` or
+`photos@file`, so targets from different providers never overwrite each
+other.
 
-**rclone** copies each dump to `<remote>/<name>/`. It keeps **only the latest
-copy**: each run overwrites the last one. Use restic, or versioning on the
-storage side (such as B2 lifecycle rules), if you need history.
+**restic** runs one `restic backup` per target, tagged `zyp` and
+`<name>@<provider>`, so each target gets its own snapshots with full history.
+A target's path stays the same from run to run, so restic only reads what
+changed. To list one target's snapshots:
+`restic -r <remote> snapshots --tag app-db@docker`.
+
+**rclone** copies each dump to `<remote>/<name>@<provider>/`. It keeps **only
+the latest copy**: each run overwrites the last one. Use restic, or versioning
+on the storage side (such as B2 lifecycle rules), if you need history.
 
 ## Commands
 

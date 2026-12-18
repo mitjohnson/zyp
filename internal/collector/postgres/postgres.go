@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"strings"
 
 	"zyp/internal/collector"
@@ -22,8 +23,11 @@ import (
 
 const lockWaitTimeout = "5min"
 
+// pg_dump's --restrict-key requires a non-empty alphanumeric string
+var restrictKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+
 type execProvider interface {
-	Exec(ctx context.Context, containerID string, cmd []string, env []string, stdout io.Writer) error
+	Exec(ctx context.Context, t target.Target, cmd []string, env []string, stdout io.Writer) error
 }
 
 type Collector struct {
@@ -31,9 +35,29 @@ type Collector struct {
 }
 
 func init() {
-	collector.Register(target.KindPostgres, func(providers []provider.Provider) collector.Collector {
+	collector.Register(target.KindPostgres, target.KindSchema{
+		SourceKey:  "pg-uri",
+		SourceType: target.SourceURI,
+		Keys:       []string{"pg-restrict-key"},
+		Exec:       true,
+		Validate:   validateOptions,
+	}, func(providers []provider.Provider) collector.Collector {
 		return &Collector{providers: providers}
 	})
+}
+
+func validateOptions(source string, options map[string]string) error {
+	uri, err := url.Parse(source)
+	if err != nil || (uri.Scheme != "postgres" && uri.Scheme != "postgresql") {
+		return errors.New("pg-uri must be a postgres:// or postgresql:// URI")
+	}
+	if _, set := uri.User.Password(); set && uri.Query().Has("password") {
+		return errors.New("pg-uri sets a password both before the @ and in the query string: keep one")
+	}
+	if key := options["pg-restrict-key"]; key != "" && !restrictKeyPattern.MatchString(key) {
+		return errors.New("pg-restrict-key must be non-empty and alphanumeric (pg_dump's own requirement)")
+	}
+	return nil
 }
 
 func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.WorkDir) (collector.Dump, error) {
@@ -57,21 +81,27 @@ func (p *Collector) Collect(ctx context.Context, t target.Target, wd *workdir.Wo
 		return collector.Dump{}, fmt.Errorf("postgres uri has no database name")
 	}
 
-	dest, err := wd.Path(t.Name, dbName+".sql")
+	dest, err := wd.Path(t.ID(), dbName+".sql")
 	if err != nil {
 		return collector.Dump{}, fmt.Errorf("failed to prepare scratch path: %w", err)
 	}
 
-	// zyp.restrict-key sets an operater defined security key for dedup purposes.
+	// pg-restrict-key sets an operator defined security key for dedup purposes.
 	// This is mostly useful when using the restic engine.
-	restrictKey := t.Meta["postgres.restrict-key"]
+	restrictKey := t.Options["pg-restrict-key"]
 
 	var execErr error
-	if containerID := t.Meta["docker.containerID"]; containerID != "" {
-		var ok bool
-		if ok, execErr = collectViaFirstExecProvider(ctx, p.providers, t.Name, containerID, uri, dest, restrictKey); ok {
-			return finalize(t, dest)
+	for _, prov := range p.providers {
+		if prov.Name() != t.Provider {
+			continue
 		}
+		if ep, ok := prov.(execProvider); ok {
+			if execErr = collectViaContainerExec(ctx, ep, t, uri, dest, restrictKey); execErr == nil {
+				return finalize(t, dest)
+			}
+			slog.Warn("pg_dump through provider failed, falling back to host pg_dump", "target", t.Name, "provider", t.Provider, "error", execErr)
+		}
+		break
 	}
 
 	if err := collectViaHostPgDump(ctx, uri, dest, restrictKey); err != nil {
@@ -145,7 +175,7 @@ func buildContainerExecCommand(uri, restrictKey string) (cmd, env []string, err 
 	return cmd, env, nil
 }
 
-func collectViaContainerExec(ctx context.Context, ep execProvider, containerID, uri, dest, restrictKey string) error {
+func collectViaContainerExec(ctx context.Context, ep execProvider, t target.Target, uri, dest, restrictKey string) error {
 	cmd, env, err := buildContainerExecCommand(uri, restrictKey)
 	if err != nil {
 		return err
@@ -157,7 +187,7 @@ func collectViaContainerExec(ctx context.Context, ep execProvider, containerID, 
 		return fmt.Errorf("create dump file: %w", fileErr)
 	}
 
-	if dumpErr := ep.Exec(ctx, containerID, cmd, env, file); dumpErr != nil {
+	if dumpErr := ep.Exec(ctx, t, cmd, env, file); dumpErr != nil {
 		_ = file.Close()
 		if rmErr := os.Remove(dest); rmErr != nil {
 			slog.Warn("failed to remove partial dump", "path", dest, "error", rmErr)
@@ -170,22 +200,6 @@ func collectViaContainerExec(ctx context.Context, ep execProvider, containerID, 
 	}
 
 	return nil
-}
-
-func collectViaFirstExecProvider(ctx context.Context, providers []provider.Provider, targetName, containerID, uri, dest, restrictKey string) (bool, error) {
-	for _, prov := range providers {
-		ep, ok := prov.(execProvider)
-		if !ok {
-			continue
-		}
-
-		if err := collectViaContainerExec(ctx, ep, containerID, uri, dest, restrictKey); err != nil {
-			slog.Warn("docker exec pg_dump failed, falling back to host pg_dump", "target", targetName, "error", err)
-			return false, err
-		}
-		return true, nil
-	}
-	return false, nil
 }
 
 func buildHostPgDumpArgs(uri, dest, restrictKey string) (args, env []string, err error) {

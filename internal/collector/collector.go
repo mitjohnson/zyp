@@ -20,7 +20,8 @@ type Constructor func(providers []provider.Provider) Collector
 
 var registry = map[target.Kind]Constructor{}
 
-func Register(kind target.Kind, constructor Constructor) {
+func Register(kind target.Kind, schema target.KindSchema, constructor Constructor) {
+	target.RegisterKind(kind, schema)
 	registry[kind] = constructor
 }
 

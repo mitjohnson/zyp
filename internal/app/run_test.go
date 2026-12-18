@@ -66,3 +66,42 @@ func TestDiscoverAllTargets(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoverAllTargetsRecordsProvider(t *testing.T) {
+	tests := []struct {
+		name      string
+		providers []provider.Provider
+	}{
+		{
+			name:      "one provider",
+			providers: []provider.Provider{fakeProvider{name: "docker", targets: []target.Target{{Name: "a"}, {Name: "b"}}}},
+		},
+		{
+			name: "several providers",
+			providers: []provider.Provider{
+				fakeProvider{name: "docker", targets: []target.Target{{Name: "a"}}},
+				fakeProvider{name: "file", targets: []target.Target{{Name: "b"}}},
+			},
+		},
+		{
+			name: "a provider that fails still records its targets",
+			providers: []provider.Provider{
+				fakeProvider{name: "docker", targets: []target.Target{{Name: "a"}}, err: errors.New("container b: bad label")},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			results, _ := DiscoverAllTargets(context.Background(), test.providers)
+
+			for name, targets := range results {
+				for _, tgt := range targets {
+					if tgt.Provider != name {
+						t.Errorf("target %s: Provider = %q, want %q", tgt.Name, tgt.Provider, name)
+					}
+				}
+			}
+		})
+	}
+}

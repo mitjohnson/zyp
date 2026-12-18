@@ -10,6 +10,7 @@ import (
 
 type Provider interface {
 	Name() string
+	// Discover returns the valid targets even when err reports bad ones.
 	Discover(ctx context.Context) ([]target.Target, error)
 	HealthCheck(ctx context.Context) error
 }

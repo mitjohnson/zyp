@@ -6,7 +6,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"zyp/internal/target"
 )
+
+var execTarget = target.Target{Name: "app-db", Meta: map[string]string{"docker.containerID": "container-id"}}
 
 func TestExec(t *testing.T) {
 	errBoom := errors.New("boom")
@@ -14,6 +18,7 @@ func TestExec(t *testing.T) {
 	tests := []struct {
 		name          string
 		fake          fakeContainerLister
+		noContainer   bool
 		wantStdout    string
 		wantErrIs     error
 		wantErrSubstr string
@@ -28,6 +33,11 @@ func TestExec(t *testing.T) {
 			fake:          fakeContainerLister{execStdout: "partial", execStderr: "pg_dump: connection refused", execExitCode: 1},
 			wantStdout:    "partial",
 			wantErrSubstr: "exited 1: pg_dump: connection refused",
+		},
+		{
+			name:          "target without a container errors before exec",
+			noContainer:   true,
+			wantErrSubstr: "no container",
 		},
 		{
 			name:      "create error is wrapped",
@@ -50,9 +60,13 @@ func TestExec(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			p := &Provider{cli: &test.fake}
+			tgt := execTarget
+			if test.noContainer {
+				tgt = target.Target{Name: "app-db"}
+			}
 
 			var stdout strings.Builder
-			err := p.Exec(context.Background(), "container-id", []string{"pg_dump", "db"}, nil, &stdout)
+			err := p.Exec(context.Background(), tgt, []string{"pg_dump", "db"}, nil, &stdout)
 
 			wantErr := test.wantErrIs != nil || test.wantErrSubstr != ""
 			if (err != nil) != wantErr {
@@ -81,7 +95,7 @@ func TestExecStopsWhenCancelled(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var stdout strings.Builder
-		done <- p.Exec(ctx, "container-id", []string{"pg_dump", "db"}, nil, &stdout)
+		done <- p.Exec(ctx, execTarget, []string{"pg_dump", "db"}, nil, &stdout)
 	}()
 
 	select {
