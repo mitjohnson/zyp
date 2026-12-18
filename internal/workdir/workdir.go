@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -46,6 +47,19 @@ func (w *WorkDir) Path(targetName, filename string) (string, error) {
 	}
 
 	return dest, nil
+}
+
+// Contains reports whether path is inside the work dir, as the scratch
+// copies made by collectors are. A nil WorkDir contains nothing.
+func (w *WorkDir) Contains(path string) bool {
+	if w == nil {
+		return false
+	}
+	rel, err := filepath.Rel(w.root, path)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (w *WorkDir) Close() error {

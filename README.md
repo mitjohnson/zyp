@@ -50,7 +50,7 @@ go build -o zyp ./cmd/zyp
 
 zyp runs these tools, which must be on your `$PATH`:
 
-- `restic` and/or `rclone`, for the engines you use
+- `restic` (0.17 or later) and/or `rclone`, for the engines you use
 - `pg_dump`, only if you want the host-side fallback for Postgres
 
 ## Quick start
@@ -217,9 +217,10 @@ for anything the engine reads from the environment, such as
 
 ### Engines
 
-**restic** runs one `restic backup` per repository with all of that
-repository's dumps, so each run is a snapshot with full history. Retention is
-up to you, e.g. `restic forget --keep-daily 7 --keep-weekly 4 --prune`.
+**restic** runs one `restic backup` per target, tagged `zyp` and the
+target's name, so each target gets its own snapshots with full history. A
+target's path stays the same from run to run, so restic only reads what
+changed. 
 
 **rclone** copies each dump to `<remote>/<name>/`. It keeps **only the latest
 copy**: each run overwrites the last one. Use restic, or versioning on the
